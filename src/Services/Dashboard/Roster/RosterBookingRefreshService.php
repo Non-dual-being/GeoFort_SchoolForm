@@ -45,6 +45,7 @@ final readonly class RosterBookingRefreshService
             if (!$preview['canApply']) throw new RosterPlanException('REFRESH_BLOCKED', 409, $preview['blockedReason'] ?? 'Er zijn geen aanvraagwijzigingen te verwerken.');
             $before = $this->service->getPlan($planId);
             (new RosterBookingRefreshSqlRepository($this->pdo))->apply($before, $preview, $actor);
+            if ($before['visitDate'] !== $preview['afterDate']) (new RosterStaffTaskService($this->pdo))->validateNewDate($planId);
             RosterPairGuard::groups($this->pdo, $planId);
             $this->plans->advanceRevision($planId, $actor);
             $result = $this->service->getPlan($planId);

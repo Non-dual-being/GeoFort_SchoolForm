@@ -908,6 +908,11 @@ $dashboardRosterConvertToCustomAction = new DashboardRosterConvertToCustomAction
         DashboardRosterSessionSaveAction::class => $dashboardRosterSessionSaveAction,
         DashboardRosterSessionDeleteAction::class => $dashboardRosterSessionDeleteAction,
         \GeoFort\Services\Http\Api\Admin\DashboardRosterSessionSwapAction::class => new \GeoFort\Services\Http\Api\Admin\DashboardRosterSessionSwapAction($authMiddleware, $sessionGuard, $csrfTokenService, $rosterSessionService, new JsonResponse($environmentBaseUrlProvider)),
+        \GeoFort\Services\Http\Api\Admin\DashboardRosterStaffTaskAction::class => new \GeoFort\Services\Http\Api\Admin\DashboardRosterStaffTaskAction(
+            $authMiddleware, $sessionGuard, $csrfTokenService,
+            new \GeoFort\Services\Dashboard\Roster\RosterStaffTaskService($pdo),
+            new JsonResponse($environmentBaseUrlProvider),
+        ),
         \GeoFort\Services\Http\Api\Admin\DashboardRosterResetSessionsAction::class => new \GeoFort\Services\Http\Api\Admin\DashboardRosterResetSessionsAction(
             $authMiddleware, $sessionGuard, $csrfTokenService,
             new \GeoFort\Services\Dashboard\Roster\RosterSessionResetService($pdo, $rosterPlanSqlRepository, $rosterSessionSqlRepository),

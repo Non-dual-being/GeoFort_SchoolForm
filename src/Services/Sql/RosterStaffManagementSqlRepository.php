@@ -37,6 +37,15 @@ final readonly class RosterStaffManagementSqlRepository
             $q=$this->pdo->prepare("SELECT p.id,p.visit_date,p.revision,'cook' AS kind,NULL AS module_key FROM roster_session_cooks c JOIN roster_sessions s ON s.id=c.roster_session_id JOIN roster_plans p ON p.id=s.roster_plan_id WHERE c.staff_id=? AND p.status='concept' ORDER BY p.id");
             $q->execute([$staffId]); $result=[...$result,...$q->fetchAll(PDO::FETCH_ASSOC)];
         } catch(\PDOException $e) { if(($e->errorInfo[1]??null)!==1146) throw $e; }
+        try {
+            $tasks = $this->pdo->prepare("SELECT DISTINCT p.id, p.visit_date, p.revision, 'task' AS kind, NULL AS module_key
+                FROM roster_staff_tasks t JOIN roster_plans p ON p.id = t.roster_plan_id
+                WHERE t.staff_id = ? AND p.status = 'concept' ORDER BY p.id");
+            $tasks->execute([$staffId]);
+            $result = [...$result, ...$tasks->fetchAll(PDO::FETCH_ASSOC)];
+        } catch (\PDOException $e) {
+            if ($e->getCode() !== '42S02') throw $e;
+        }
         return $result;
     }
 

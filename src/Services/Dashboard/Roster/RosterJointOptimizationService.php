@@ -86,7 +86,7 @@ final readonly class RosterJointOptimizationService
             foreach([...$baseline['day']['errors'],...array_merge(...array_map(static fn(array $r):array=>$r['errors'],$baseline['plans']))] as $e) {
                 if(!in_array($e['code'],['GROUP_GUIDES_REQUIRED','OPEN_SUPERVISION','GUIDES_REQUIRED','COOK_REQUIRED','FOUR_MODULE_KE_SUPERVISION_REQUIRED'],true) && preg_match('/STAFF|GUIDES|COOK|SUPERVISION|SCHOOL_NOT_ALLOWED/',$e['code'])) throw new RosterPlanException('STAFF_REPAIR_REQUIRED',422,'Los eerst de personeelsconflicten op. Daarna kun je de gezamenlijke inzet optimaliseren.');
             }
-            $fixed=[];
+            $fixed=RosterStaffTasks::fixed($raw->tasksForDate($first['visit_date']));
             foreach($raw->otherPlans($first['visit_date'],$ids[0]) as $other) {
                 if(in_array((int)$other['id'],$ids,true)) continue;
                 if($other['status']==='published') {

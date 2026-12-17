@@ -14,6 +14,13 @@ interface Assignment { key:string; planId:number; sessionId:number; groupId:numb
 const assignments = computed(() => {
   const rows = new Map<string, Assignment>();
   props.plans.forEach((plan, index) => {
+    for (const task of plan.planning.staffTasks ?? []) {
+      const key = 'task:' + task.id;
+      const name = plan.planning.staffCatalog.find(p => p.id === task.staffId)?.name ?? 'Medewerker ' + task.staffId;
+      rows.set(key, { key, planId: plan.id, sessionId: -task.id, groupId: 0, staffId: task.staffId,
+        name, school: index + 1, schoolName: plan.school.name, start: task.startTime, end: task.endTime,
+        module: '__task', label: 'Taak · ' + task.label, color: '#bde9dc', cook: false, groups: [] });
+    }
     for (const session of plan.planning.sessions) {
       const people = new Map<number, { name:string; groups:Set<string>; groupIds:Set<number>; cook:boolean }>();
       session.groupIds.forEach((groupId, g) => {
@@ -61,7 +68,7 @@ const staff = computed(() => [...new Map(assignments.value.map(row => [row.staff
 // These are school timetable blocks, not additional staff assignments. A lesson at
 // either school always takes precedence over a school break/welcome for that person.
 const neutralBlocks = computed(() => props.plans.flatMap((plan,index) => {
-  const people = [...new Map(assignments.value.filter(row => row.school === index+1).map(row => [row.staffId,row])).values()];
+  const people = [...new Map(assignments.value.filter(row => row.school === index+1 && row.module !== '__task').map(row => [row.staffId,row])).values()];
   return (plan.planning.rounds ?? []).filter(block => block.type !== 'round').flatMap((block,i) => people.map(person => ({
     key:`neutral:${plan.id}:${i}:${person.staffId}`, staffId:person.staffId, school:index+1, schoolName:plan.school.name,
     start:block.startTime.slice(0,5), end:block.endTime.slice(0,5), label:block.label,
@@ -123,7 +130,7 @@ const schoolSpans = computed(() => {
       <p>Alleen bekijken · {{plans.length===1?'dit overzicht volgt de wijzigingen in het lesrooster hierboven.':'beide scholen op één tijdlijn. Dit overzicht volgt de wijzigingen in de lesroosters hierboven.'}}</p>
       <p v-if="!staff.length && !schoolColumns.length">Er zijn nog geen docenten ingeroosterd. Kies Team samenstellen om te beginnen.</p>
       <div v-else class="joint-overview__table" tabindex="0" role="region" :aria-label="plans.length===1?'Docentenrooster':'Docentenrooster voor beide scholen'">
-        <table><thead><tr><th scope="col">Tijd</th><th v-for="person in staff" :key="person.id" scope="col"><RosterStaffLetter :letter="letters[person.id]" :name="person.name" :approved="approved.includes(person.id)" /> {{ person.name }}<small v-if="approved.includes(person.id)" class="joint-overview__approved">Goedgekeurd · vast</small></th><th v-for="school in schoolColumns" :key="`school-${school.id}`" scope="col" class="joint-overview__school-heading">Schoolbegeleiding<small>{{ school.name }}</small></th></tr></thead>
+        <table><thead><tr><th scope="col">Tijd</th><th v-for="person in staff" :key="person.id" scope="col"><RosterStaffLetter v-if="letters[person.id]" :letter="letters[person.id]" :name="person.name" :approved="approved.includes(person.id)" /> {{ person.name }}<small v-if="approved.includes(person.id)" class="joint-overview__approved">Goedgekeurd · vast</small></th><th v-for="school in schoolColumns" :key="`school-${school.id}`" scope="col" class="joint-overview__school-heading">Schoolbegeleiding<small>{{ school.name }}</small></th></tr></thead>
           <tbody><tr v-for="(slot, slotIndex) in slots" :key="slot.start"><th scope="row" :class="{ 'joint-overview__neutral-time': ![...assignments,...schoolAssignments].some(row => row.start < slot.end && row.end > slot.start) }">{{ slot.start }}–{{ slot.end }}</th>
             <template v-for="person in staff" :key="person.id">
             <td v-if="spans.get(person.id)?.[slotIndex]" :rowspan="spans.get(person.id)?.[slotIndex]" :style="(spans.get(person.id)?.[slotIndex] ?? 1) > 1 && cell(person.id,slot.start,slot.end).length === 1 ? { backgroundColor: cell(person.id,slot.start,slot.end)[0]?.color } : undefined">

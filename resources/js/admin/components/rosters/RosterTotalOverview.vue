@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import RosterDaySchedule from "./RosterDaySchedule.vue";
+import RosterJointStaffTimeline from "./RosterJointStaffTimeline.vue";
 import RosterTeacherSchedule from "./RosterTeacherSchedule.vue";
 import type { DashboardRosterPlan } from "../../types/roster";
 
@@ -25,7 +26,8 @@ defineProps<{ plan: DashboardRosterPlan }>();
       :rounds="plan.planning.rounds"
     />
 
-    <RosterTeacherSchedule
+    <RosterJointStaffTimeline v-if="plan.planning.staffTasks?.length" :plans="[plan]" :letters="{}" :approved="[]" />
+    <RosterTeacherSchedule v-else
       :groups="plan.groups"
       :sessions="plan.planning.sessions"
       :staff-catalog="plan.planning.staffCatalog"

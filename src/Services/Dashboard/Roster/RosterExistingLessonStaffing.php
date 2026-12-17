@@ -79,19 +79,20 @@ final readonly class RosterExistingLessonStaffing
                 'occupancy' => $snapshot['content']['occupancy'],
             ];
         }
+        $staffTasks = $repository->tasksForDate($data['plan']['visit_date']);
         $fixed = [];
         foreach ($fixedSchools as $school) foreach ($school['occupancy'] as $row) {
             $fixed[] = [...$row, 'pairId'=>$school['pairId']??null, 'cookStaffId' => $row['cookStaffId'] ?? ($row['moduleKey'] === 'Voedsel-Innovatie' ? $school['cookStaffId'] : null)];
         }
         $searchCatalog = array_column($this->staff->membersByIds(array_values(array_unique([...$staffIds, ...($cookStaffId === null ? [] : [$cookStaffId])]))), null, 'id');
-        $evaluate = function(array $proposal) use ($data, $planId, $staffIds, $cookStaffId, $preferences, $companion, $fixedSchools, $fixed, $validator, $hasVi, $searchCatalog): array {
+        $evaluate = function(array $proposal) use ($data, $planId, $staffIds, $cookStaffId, $preferences, $companion, $fixedSchools, $fixed, $staffTasks, $validator, $hasVi, $searchCatalog): array {
             usort($proposal, static fn(array $a, array $b): int => [$a['startTime'], $a['endTime'], $a['existingSessionId']] <=> [$b['startTime'], $b['endTime'], $b['existingSessionId']]);
             // Reconsider generated fallback for every layout; preserve explicit School groups.
             foreach ($proposal as &$candidateSession) {
                 $candidateSession['schoolFallback'] = $candidateSession['guideGroupIds'] === [];
             }
             unset($candidateSession);
-            $optimized = $this->optimizer->optimize($proposal, $staffIds, true, $cookStaffId, $preferences, $fixed, $planId, $companion['pairId'] ?? null, $searchCatalog);
+            $optimized = $this->optimizer->optimize($proposal, $staffIds, true, $cookStaffId, $preferences, [...$fixed, ...RosterStaffTasks::fixed($staffTasks)], $planId, $companion['pairId'] ?? null, $searchCatalog);
             foreach ($proposal as $index => &$session) {
                 $session['assignedStaffIds'] = $optimized['assignments'][$index] ?? [];
                 $session['schoolFallback'] = $session['schoolFallback'] || in_array($index, $optimized['schoolFallbackSessionIndexes'], true);
@@ -116,7 +117,8 @@ final readonly class RosterExistingLessonStaffing
                     'cookStaffId' => $cookStaffId, 'occupancy' => $validator->occupancy($proposedData)],
                 ...array_values($fixedSchools),
             ], focusPlanIds: [$planId]);
-            $errors = [...$validation->errors, ...$day['errors']];
+            $externalTasks = array_filter($staffTasks, static fn(array $t) => $t['planId'] !== $planId);
+            $errors = [...$validation->errors, ...$day['errors'], ...RosterStaffTasks::conflicts($externalTasks, $validator->occupancy($proposedData))];
             $proposalById = array_column($proposal, null, 'existingSessionId');
             $hardIssues = array_map(static fn(array $error): array => [
                 'moduleKey' => null, 'moduleLabel' => null, 'startTime' => null, 'endTime' => null,
@@ -131,7 +133,7 @@ final readonly class RosterExistingLessonStaffing
             }, $rounds));
             return [
                 'planId' => $planId, 'revision' => (int) $data['plan']['revision'], 'companion' => $companion,
-                'staffingSignature' => hash('sha256', json_encode([$data['plan']['revision'], $proposal, $cookStaffId, $fixedSchools], JSON_THROW_ON_ERROR)),
+                'staffingSignature' => hash('sha256', json_encode([$data['plan']['revision'], $proposal, $cookStaffId, $fixedSchools, $staffTasks], JSON_THROW_ON_ERROR)),
                 'useExistingLessons' => true, 'lessonPreferences' => null, 'lessonConflictSignature' => null,
                 'existingSessionCount' => count($data['sessions']), 'rounds' => $rounds, 'sessions' => $proposal,
                 'warnings' => [...$validation->warnings, ...$day['warnings'],

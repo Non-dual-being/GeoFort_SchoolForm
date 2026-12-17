@@ -36,6 +36,8 @@ try {
         '/database/sql/2026-09-25_create_roster_session_group_staff.sql',
         '/database/sql/2026-10-01_add_roster_group_supervision.sql',
         '/database/sql/2026-10-01_create_roster_final_snapshots.sql',
+        '/database/sql/2026-10-20_create_roster_lesson_preferences.sql',
+        '/database/sql/2026-12-17_create_roster_staff_tasks.sql',
     ] as $migration) {
         $pdo->exec((string) file_get_contents($root . $migration));
     }
@@ -234,6 +236,15 @@ try {
     $assert(($preview['staffing']['cook']['id'] ?? null) === 20, 'Verkeerde kok-ID in voorstel.');
     $assert($preview['staffing']['selectedStaffCount'] === 5, 'Begeleiderselectie klopt niet.');
     $assert($preview['staffing']['plannerModulePreferences'] === $plannerPreferences, 'Dagvoorkeuren ontbreken uit preview.');
+
+    // Even a fixed cook cannot cover a lesson while doing setup.
+    $pdo->prepare("INSERT INTO roster_staff_tasks (roster_plan_id,staff_id,label,start_time,end_time,updated_by_admin_id)
+        VALUES (?, ?, 'Opbouw', '08:00', '17:00', 1)")->execute([$plan['id'], $nellekeId]);
+    $blocked = $generator->preview($plan['id'], $templates->defaultRounds('dag'), $selected,
+        'with_staff', true, $nellekeId, $plannerPreferences);
+    $assert(!$blocked['canApply'] && in_array('STAFF_TASK_CONFLICT', array_column($blocked['hardIssues'], 'code'), true),
+        'Een kookdienst mag niet tegelijk met opbouw worden ingepland.');
+    $pdo->prepare('DELETE FROM roster_staff_tasks WHERE roster_plan_id = ? AND staff_id = ?')->execute([$plan['id'], $nellekeId]);
 
     $applied = $generator->apply(
         $plan['id'],

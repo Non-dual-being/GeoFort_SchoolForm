@@ -92,7 +92,7 @@ final readonly class RosterJointWorkspaceService
             }
             $d['lessonPreferences']=$prefs->forPlan($id); $data[$id]=$d;
         }
-        $validator=$this->validator(); $external=[]; $fixed=[];
+        $validator=$this->validator(); $external=[]; $fixed=RosterStaffTasks::fixed($raw->tasksForDate($first['visit_date']));
         foreach ($raw->otherPlans($first['visit_date'],$ids[0]) as $other) {
             $id=(int)$other['id']; if (in_array($id,$ids,true)) continue;
             if ($lock) $plans->lockPlan($id);
@@ -115,7 +115,7 @@ final readonly class RosterJointWorkspaceService
         foreach ($c['data'] as $id=>$d) {
             if ($d['plan']['status']==='published') $errors=[];
             else {
-                $d['sessionStaff']=$d['groupStaff']=$d['selectedStaff']=[]; $d['settings']=null;
+                $d['staffTasks']=$d['sessionStaff']=$d['groupStaff']=$d['selectedStaff']=[]; $d['settings']=null;
                 foreach ($d['sessions'] as &$s) unset($s['cook_staff_id']); unset($s);
                 foreach ($d['links'] as &$l) $l['supervision_kind']='open'; unset($l);
                 $errors=array_values(array_filter($v->validateData($d,(int)$d['plan']['revision'])->errors,fn($e)=>!in_array($e['code'],RosterJointDraft::OPEN_ERRORS,true)));
@@ -138,6 +138,12 @@ final readonly class RosterJointWorkspaceService
             }
             $day[]=['planId'=>$id,'pairId'=>isset($candidate[$id])?($c['pair']['id']??null):null,'revision'=>(int)$d['plan']['revision'],'visitDate'=>$d['plan']['visit_date'],
                 'schoolName'=>$d['context']['school_name']??$d['booking']['schoolnaam']??'School','cookStaffId'=>$d['settings']['cook_staff_id']??null,'occupancy'=>$v->occupancy($d)];
+        }
+        foreach ($day as $school) {
+            foreach ($candidate + $c['external'] as $pid => $source) {
+                if ($pid === $school['planId'] || (!isset($candidate[$pid]) && !isset($candidate[$school['planId']]))) continue;
+                $errors = [...$errors, ...RosterStaffTasks::conflicts($source['staffTasks'] ?? [], $school['occupancy'])];
+            }
         }
         $r=(new RosterDayRules(new RosterPlanningConfig()))->validate($day,false,null,array_keys($candidate));
         $errors=[...$errors,...$r['errors']]; $warnings=[...$warnings,...$r['warnings']];
@@ -227,8 +233,12 @@ final readonly class RosterJointWorkspaceService
             if (!$qualified) $reasons[]='Niet bevoegd voor deze rol';
             $uses=[];
             foreach ($tasks as $t) if ($t['staffId']===$m['id']) $uses[]=['planId'=>$t['planId'],'start'=>$t['startTime'],'end'=>$t['endTime'],'moduleKey'=>$t['moduleKey'],'cook'=>$t['cook']];
-            foreach ($c['fixed'] as $t) if (in_array($m['id'],$t['staffIds'],true)) $uses[]=['planId'=>0,'start'=>$t['startTime'],'end'=>$t['endTime'],'moduleKey'=>$t['moduleKey'],'cook'=>($t['cookStaffId']??0)===$m['id']];
-            foreach ($uses as $u) if ($u['start']<substr($session['end_time'],0,5) && $u['end']>substr($session['start_time'],0,5) && !($u['planId']===$pid && $u['start']===substr($session['start_time'],0,5) && $u['moduleKey']===$session['module_key'] && $u['cook']===$cook)) $reasons[]='Bezet tijdens deze les; omwisselen kan mogelijk helpen';
+            foreach ($c['fixed'] as $t) if (in_array($m['id'],$t['staffIds'],true)) $uses[]=[
+                'planId'=>isset($data[$t['planId']]) ? $t['planId'] : 0,
+                'start'=>$t['startTime'],'end'=>$t['endTime'],'moduleKey'=>$t['moduleKey'],
+                'cook'=>($t['cookStaffId']??0)===$m['id'], 'taskLabel'=>!empty($t['isStaffTask']) ? $t['label'] : null,
+            ];
+            foreach ($uses as $u) if (empty($u['taskLabel']) && $u['start']<substr($session['end_time'],0,5) && $u['end']>substr($session['start_time'],0,5) && !($u['planId']===$pid && $u['start']===substr($session['start_time'],0,5) && $u['moduleKey']===$session['module_key'] && $u['cook']===$cook)) $reasons[]='Bezet tijdens deze les; omwisselen kan mogelijk helpen';
             if ($qualified) {
                 $trial=RosterJointDraft::state($data);
                 foreach ($trial as &$p) if ($p['id']===$pid) foreach ($p['sessions'] as &$s) if ($s['id']===$sid) {

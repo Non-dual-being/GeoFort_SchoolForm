@@ -39,6 +39,8 @@ final readonly class RosterValidationService
             foreach ($joint['day']['errors'] as $issue) $result->error($issue['code'], $issue['message'], $issue);
         }
         $own = $this->occupancy($data);
+        $externalTasks = array_filter($this->raw->tasksForDate($data['plan']['visit_date']), static fn(array $t) => $t['planId'] !== $planId);
+        foreach (RosterStaffTasks::conflicts($externalTasks, $own) as $issue) $result->error($issue['code'], $issue['message'], $issue);
         $dayPlans = [$this->dayPlan($data, $own, (int) $data['plan']['revision'])];
         foreach ($this->raw->otherPlans((string) $data['plan']['visit_date'], $planId) as $other) {
             $final = $other['status'] === 'published' && $other['published_snapshot_id'] !== null;
@@ -56,6 +58,7 @@ final readonly class RosterValidationService
                     $result->warning('LEGACY_PLAN', 'Een ander rooster op deze dag heeft een oude status zonder betrouwbare finale snapshot.', ['otherPlanId' => (int) $other['id']]);
                 }
             }
+            foreach (RosterStaffTasks::conflicts($data['staffTasks'] ?? [], $occupancy) as $issue) $result->error($issue['code'], $issue['message'], $issue);
             foreach ($own as $a) foreach ($occupancy as $b) {
                 if (!$this->overlaps($a, $b)) continue;
                 if (array_filter(array_intersect($a['staffIds'], $b['staffIds']), static fn(int $id): bool => !RosterSharedFoodStaffing::allows(
@@ -113,6 +116,15 @@ final readonly class RosterValidationService
             $dayPlans[] = $this->dayPlan($snapshot['content']['stored'], $snapshot['content']['occupancy'], (int) $other['revision']);
         }
         $day = (new RosterDayRules($this->config))->validate($dayPlans, $allowShared, $confirmedSignature, $selected);
+        $tasks = $this->raw->tasksForDate((string) $date);
+        foreach ($dayPlans as $school) {
+            $externalTasks = array_filter($tasks, static fn(array $t) => $t['planId'] !== $school['planId']);
+            foreach (RosterStaffTasks::conflicts($externalTasks, $school['occupancy']) as $issue) {
+                if (!in_array($school['planId'], $selected, true) && !in_array($issue['taskPlanId'], $selected, true)) continue;
+                $day['errors'][] = $issue;
+                $day['canFinalize'] = false;
+            }
+        }
         $allValid = count(array_filter($reports, static fn (array $r): bool => !$r['valid'])) === 0;
         return ['selectedPlanIds'=>$selected,'plans'=>$reports,'day'=>$day,'canFinalize'=>$allValid && $day['canFinalize']];
     }
@@ -307,6 +319,16 @@ final readonly class RosterValidationService
                 return !RosterSharedKeStaffing::allows($active,$staffId);
             });
             if ($conflicts !== []) $result->error('STAFF_OVERLAP', 'Een medewerker is gelijktijdig op verschillende sessies ingedeeld.', ['sessionId' => $a['sessionId']]);
+        }
+        $tasks = $data['staffTasks'] ?? [];
+        foreach ($tasks as $task) {
+            $member = array_column($data['staff'], null, 'id')[$task['staffId']] ?? null;
+            if (!$member || !$member['is_active'] || RosterStaffTasks::unavailable($task, $data['selectedStaff'])) {
+                $result->error('STAFF_TASK_UNAVAILABLE', "De medewerker voor ‘{$task['label']}’ is niet beschikbaar.", ['staffId' => $task['staffId']]);
+            }
+        }
+        foreach (RosterStaffTasks::conflicts($tasks, $occupancy) as $issue) {
+            $result->error($issue['code'], $issue['message'], $issue);
         }
         $this->capacity->validateOccupancy($occupancy, $result, $id);
         return $result;

@@ -78,7 +78,7 @@ final readonly class RosterStaffOptimizer
         foreach ($fixedOccupancy as $fixed) foreach ($fixed['staffIds'] ?? [] as $id) {
             if (!isset($state[$id])) continue;
             $state[$id]['alreadyOnDay'] = true;
-            if ($id !== ($fixed['cookStaffId'] ?? null)) $state[$id]['modules'][RosterPlanningConfig::teachingFamily($fixed['moduleKey'])] = true;
+            if (empty($fixed['isStaffTask']) && $id !== ($fixed['cookStaffId'] ?? null)) $state[$id]['modules'][RosterPlanningConfig::teachingFamily($fixed['moduleKey'])] = true;
         }
         $slots = $this->slots($sessions);
         $slotIndexByKey = [];

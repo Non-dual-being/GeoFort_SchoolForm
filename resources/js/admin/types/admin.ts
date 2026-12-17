@@ -49,6 +49,7 @@ export interface AdminBootstrapData {
   rosterStaffDeactivateCsrfToken: string;
   rosterStaffSelectionCsrfToken: string;
   rosterResetSessionsCsrfToken: string;
+  rosterStaffTaskCsrfToken: string;
   calendarDateManagementCsrfToken: string;
   legacyPriceAcceptanceCsrfToken: string;
   capacityTargetCsrfToken: string;

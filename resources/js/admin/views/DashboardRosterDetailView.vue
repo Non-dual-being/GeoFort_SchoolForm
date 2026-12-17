@@ -3,6 +3,8 @@ import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 
 import { scrollToRosterAction } from "../services/scrollToRosterAction";
+import RosterActionButton from "../components/rosters/RosterActionButton.vue";
+import { checkedBefore, checkVersion, rememberCheck } from "../services/rosterCheck";
 import AdminButton from "../components/form/AdminButton.vue";
 import DashboardRosterCreateView from "./DashboardRosterCreateView.vue";
 import RosterAutoGeneratorPanel from "../components/rosters/RosterAutoGeneratorPanel.vue";
@@ -10,6 +12,8 @@ import RosterDaySchedule from "../components/rosters/RosterDaySchedule.vue";
 import {manualWorkspaceLocation} from "../services/rosterWorkspaceNavigation";
 import RosterScheduleMatrix from "../components/rosters/RosterScheduleMatrix.vue";
 import RosterStaffingDemand from "../components/rosters/RosterStaffingDemand.vue";
+import RosterJointStaffTimeline from "../components/rosters/RosterJointStaffTimeline.vue";
+import RosterStaffTasks from "../components/rosters/RosterStaffTasks.vue";
 import RosterTeacherSchedule from "../components/rosters/RosterTeacherSchedule.vue";
 import RosterTotalOverview from "../components/rosters/RosterTotalOverview.vue";
 import RosterValidationSummary from "../components/rosters/RosterValidationSummary.vue";
@@ -33,7 +37,7 @@ import { ApiError } from "../../services/http/apiClient";
 
 type WorkspaceMode = "view" | "manage";
 type ViewTab = "total" | "day" | "staffing" | "control";
-type ManageTab = "wizard" | "manual";
+type ManageTab = "wizard" | "manual" | "tasks";
 
 const props = defineProps<{ embeddedPlanId?: number; manualOnly?: boolean }>();
 const emit = defineEmits<{ changed: [] }>();
@@ -79,6 +83,10 @@ function openWizard(): void {
   manageTab.value = "wizard";
   void scrollToRosterAction(() => generatorAnchor.value);
 }
+function openStaffTasks(): void {
+  if (generatorPanel.value?.hasUnappliedProposal() && !window.confirm("Je voorstel is nog niet toegepast. Doorgaan naar medewerkerstaken?")) return;
+  manageTab.value = "tasks";
+}
 function openManualCorrections(): void {
   if (generatorPanel.value?.hasUnappliedProposal() && !window.confirm("Je voorstel is nog niet toegepast. Doorgaan naar handmatige correcties? Het opgeslagen rooster blijft ongewijzigd.")) return;
   if(plan.value)void router.push(manualWorkspaceLocation(plan.value));
@@ -93,6 +101,23 @@ async function addTeachersToLessons(): Promise<void> {
 let controller: AbortController | undefined;
 const validation = ref<RosterValidationResult | null>(null);
 const lifecycleBusy = ref(false);
+const checking = ref(false);
+const checkKey = computed(() => plan.value ? checkVersion([plan.value]) : "");
+const busyReason = computed(() => checking.value ? "De controle loopt nog." :
+  loading.value || lifecycleBusy.value || resetBusy.value || convertingToCustom.value ? "Wacht tot de huidige actie klaar is." : "");
+const manageReason = computed(() => plan.value?.status === "published"
+  ? "Heropen het definitieve rooster om wijzigingen te maken."
+  : plan.value?.status !== "concept" ? "Alleen een conceptrooster kan worden bewerkt." : busyReason.value);
+const checkReason = computed(() => busyReason.value ||
+  (!plan.value?.planning.sessions.length ? "Maak eerst een lesindeling en sla deze op." : ""));
+const finalizeReason = computed(() => {
+  if (checkReason.value) return checkReason.value;
+  if (plan.value?.needsReview) return "Controleer eerst de gewijzigde aanvraag.";
+  if (!validation.value) return "Klik eerst op ‘Rooster controleren’ om dit rooster definitief te maken.";
+  if (validation.value.errors.length) return "Los de fouten op het tabblad Controle op en controleer het rooster opnieuw.";
+  if (plan.value && rosterStaffIssues(plan.value).length) return "Los eerst de aandachtspunten bij Personeel op.";
+  return canFinalize.value ? "" : "Controleer de actuele versie van het rooster opnieuw.";
+});
 const lifecycleError = ref<string | null>(null);
 const resetTarget = ref<{ id: number; revision: number } | null>(null);
 const resetBusy = ref(false);
@@ -148,27 +173,34 @@ const canFinalize = computed(() => plan.value?.status === "concept"
   && validation.value.valid && validation.value.errors.length === 0
   && rosterStaffIssues(plan.value).length === 0);
 
-watch(() => [plan.value?.id, plan.value?.revision, plan.value?.planning.catalogRevision], () => { validation.value = null; });
+watch(checkKey, () => { validation.value = null; lifecycleError.value = null; }, { flush: "sync" });
 
-async function checkRoster(): Promise<void> {
-  if (!plan.value || lifecycleBusy.value) return;
-  const current = { id: plan.value.id, revision: plan.value.revision };
+async function checkRoster(background = false): Promise<void> {
+  if (!plan.value || lifecycleBusy.value || resetBusy.value || !plan.value.planning.sessions.length || plan.value.status !== "concept") return;
+  const current = { id: plan.value.id, revision: plan.value.revision, key: checkKey.value };
+  checking.value = true;
   lifecycleBusy.value = true;
   lifecycleError.value = null;
-  workspaceMode.value = "view";
-  viewTab.value = "control";
+  if (!background) {
+    workspaceMode.value = "view";
+    viewTab.value = "control";
+  }
   try {
     const result = await validateDashboardRoster(current.id, current.revision);
-    if (plan.value.id === current.id && plan.value.revision === current.revision) validation.value = result.validation;
+    if (checkKey.value === current.key && result.validation.planId === current.id && result.validation.revision === current.revision) {
+      validation.value = result.validation;
+      rememberCheck([plan.value]);
+    }
   } catch (requestError) {
+    if (checkKey.value !== current.key) return;
     validation.value = null;
     lifecycleError.value = requestError instanceof Error ? requestError.message : "Controleren is niet gelukt.";
-    if (requestError instanceof RosterLifecycleApiError && requestError.status === 409) await load();
-  } finally { lifecycleBusy.value = false; }
+    if (!background && requestError instanceof RosterLifecycleApiError && requestError.status === 409) await load();
+  } finally { lifecycleBusy.value = false; checking.value = false; }
 }
 
 async function changeLifecycle(action: "finalize" | "reopen"): Promise<void> {
-  if (!plan.value || lifecycleBusy.value || (action === "finalize" && !canFinalize.value)) return;
+  if (!plan.value || lifecycleBusy.value || (action === "finalize" && (!canFinalize.value || finalizeReason.value))) return;
   if (action === "reopen" && !window.confirm("Heropenen voor wijzigingen? Dit rooster wordt concept. Een nieuwe controle en finalisatie zijn nodig voordat het als actueel definitief rooster kan worden verzonden. De eerdere definitieve versie blijft bewaard.")) return;
   if (action === "finalize" && validation.value?.warnings.length
     && !window.confirm("Definitief maken met deze waarschuwingen?\n\n" + validation.value.warnings.map(issue => issue.message).join("\n\n") + "\n\nDoor te bevestigen accepteer je deze afwijkingen.")) return;
@@ -284,6 +316,9 @@ async function load(): Promise<void> {
     if (result.plan.status !== "concept") workspaceMode.value = "view";
     else if (props.manualOnly) workspaceMode.value = "manage";
     if (changed) emit("changed");
+    if (result.plan.status === "concept" && !validation.value && checkedBefore([result.plan])) {
+      void checkRoster(true);
+    }
   } catch (requestError) {
     if (requestError instanceof DOMException && requestError.name === "AbortError") return;
     notFound.value = requestError instanceof ApiError && [400, 404].includes(requestError.status);
@@ -406,8 +441,11 @@ onBeforeUnmount(() => { controller?.abort(); clearTimeout(resetSuccessTimer); })
             <span class="admin-roster-detail__action-label">Rooster</span>
             <div class="admin-roster-detail__action-grid">
               <template v-if="plan.status === 'concept'">
-                <AdminButton variant="secondary" :loading="lifecycleBusy" :disabled="resetBusy" @click="checkRoster">Rooster controleren</AdminButton>
-                <AdminButton v-if="!props.manualOnly && !plan.jointPlanning" :disabled="!canFinalize || lifecycleBusy || resetBusy" @click="changeLifecycle('finalize')">Definitief maken</AdminButton>
+                <RosterActionButton :busy="checking" :reason="checkReason" @click="checkRoster()">{{ checking ? "Controleren…" : validation ? "Opnieuw controleren" : "Rooster controleren" }}</RosterActionButton>
+                <RosterActionButton v-if="!props.manualOnly && !plan.jointPlanning" primary :reason="finalizeReason" @click="changeLifecycle('finalize')">Definitief maken</RosterActionButton>
+                <p v-if="!props.manualOnly && !plan.jointPlanning" class="roster-check-status" :class="{ 'is-ready': !finalizeReason }" role="status">
+                  {{ !validation && !checkReason && !plan.needsReview ? "Deze versie is nog niet gecontroleerd." : finalizeReason || (validation?.warnings.length ? "Gecontroleerd met aandachtspunten. Bevestig deze bij het definitief maken." : "Gecontroleerd · klaar om definitief te maken") }}
+                </p>
                 <AdminButton variant="secondary" :disabled="lifecycleBusy || loading || resetBusy" @click="openResetDialog">Lesindeling leegmaken</AdminButton>
               </template>
               <AdminButton v-else-if="plan.status === 'published' && !plan.jointPlanning" variant="secondary" :loading="lifecycleBusy" @click="changeLifecycle('reopen')">Heropenen voor wijzigingen</AdminButton>
@@ -523,14 +561,7 @@ onBeforeUnmount(() => { controller?.abort(); clearTimeout(resetSuccessTimer); })
           >
             Bekijken
           </button>
-          <button
-            type="button"
-            :aria-pressed="workspaceMode === 'manage'"
-            :disabled="plan.status !== 'concept' || lifecycleBusy"
-            @click="openWizard"
-          >
-            Beheren
-          </button>
+          <RosterActionButton :pressed="workspaceMode === 'manage'" :reason="manageReason" @click="openWizard">Beheren</RosterActionButton>
         </div>
 
         <div class="admin-roster-workspace-bar__summary">
@@ -599,8 +630,8 @@ onBeforeUnmount(() => { controller?.abort(); clearTimeout(resetSuccessTimer); })
         />
 
         <template v-else-if="viewTab === 'staffing'">
-          <RosterTeacherSchedule
-            v-if="!props.manualOnly"
+          <RosterJointStaffTimeline v-if="plan.planning.staffTasks?.length" :plans="[plan]" :letters="{}" :approved="[]" />
+          <RosterTeacherSchedule v-else-if="!props.manualOnly"
             :groups="plan.groups"
             :sessions="plan.planning.sessions"
             :staff-catalog="plan.planning.staffCatalog"
@@ -615,7 +646,7 @@ onBeforeUnmount(() => { controller?.abort(); clearTimeout(resetSuccessTimer); })
           <RosterValidationSummary
             :result="validation"
             :finalized="plan.finalization?.trusted ?? false"
-            :loading="lifecycleBusy"
+            :loading="checking"
           />
           <RosterScheduleMatrix
             :groups="plan.groups"
@@ -641,6 +672,9 @@ onBeforeUnmount(() => { controller?.abort(); clearTimeout(resetSuccessTimer); })
           >
             Handmatig aanpassen
           </button>
+          <button type="button" :aria-pressed="manageTab === 'tasks'" @click="openStaffTasks">
+            Medewerkerstaken
+          </button>
         </nav>
 
         <div ref="generatorAnchor" />
@@ -651,6 +685,7 @@ onBeforeUnmount(() => { controller?.abort(); clearTimeout(resetSuccessTimer); })
           @applied="generatedRosterApplied"
         />
 
+        <RosterStaffTasks v-else-if="manageTab === 'tasks'" :plans="[plan]" @changed="load" />
         <section v-else class="admin-card"><p>Pas modules en docenten aan in de roosterwerkruimte.</p><AdminButton @click="openManualCorrections">Handmatig aanpassen openen</AdminButton></section>
       </template>
     </template>

@@ -102,6 +102,7 @@ final readonly class RosterSessionService
                 throw new RosterPlanException('SWAP_CONFLICT', 422, 'Wisselen kan niet: '.$issue['message']);
             }
             RosterPairGuard::staff($this->pdo, $planId);
+            RosterStaffTasks::assertForPlan($this->pdo, $planId);
             $revision = $this->plans->advanceRevision($planId, $actorId);
             $this->pdo->commit();
             return ['revision' => $revision, 'warnings' => $after->warnings];
@@ -299,6 +300,7 @@ final readonly class RosterSessionService
                 }
             }
 
+            RosterStaffTasks::assertForPlan($this->pdo, $planId);
             $revision = $this->plans->advanceRevision($planId, $actingAdminId);
             $warnings = $this->softWarnings($planId, $staffIds);
             if ($prospectiveParallelGroups > $maxParallel) {
@@ -544,6 +546,7 @@ RosterPairGuard::staff($this->pdo, $planId);
                 $settings['cookStaffId'],
             );
 
+            RosterStaffTasks::assertForPlan($this->pdo, $planId);
             $revision = $this->plans->advanceRevision($planId, $actingAdminId);
             $warnings = $this->softWarnings($planId, $aggregateStaffIds);
             if ($kind === 'school' && $this->config->requiresGeoFortForFinal($moduleKey, $context['programVersion'] ?? null)) {
@@ -636,6 +639,7 @@ RosterPairGuard::staff($this->pdo, $planId);
                 );
             }
 
+            RosterStaffTasks::assertForPlan($this->pdo, $planId);
             $revision = $this->plans->advanceRevision($planId, $actingAdminId);
 
             RosterPairGuard::staff($this->pdo, $planId);

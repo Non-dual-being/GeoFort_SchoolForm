@@ -64,6 +64,19 @@ export function changeDashboardRosterLifecycle(action: "finalize" | "reopen", pl
   });
 }
 
+type StaffTaskChange = { planId: number; expectedRevision: number } & (
+  | { action: "delete"; taskId: number }
+  | { action: "save"; taskId: number | null; staffId: number; label: string; startTime: string; endTime: string }
+);
+
+export function changeRosterStaffTask(change: StaffTaskChange, token: string): Promise<{ revision: number }> {
+  return lifecycleRequest("/api/admin/rosters/staff-task.php", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-CSRF-Token": token },
+    body: JSON.stringify(change),
+  });
+}
+
 export function resetRosterSessions(planId: number, expectedRevision: number, token: string): Promise<RosterSessionResetResponse> {
   return lifecycleRequest('/api/admin/rosters/reset-sessions.php', {
     method: 'POST',

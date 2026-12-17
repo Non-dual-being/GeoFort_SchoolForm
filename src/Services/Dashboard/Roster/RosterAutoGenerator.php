@@ -385,6 +385,8 @@ final readonly class RosterAutoGenerator
             ? [1, 2, 3, 4]
             : [1];
 
+        $staffTasks = (new \GeoFort\Services\Sql\RosterStaffTaskSqlRepository($this->pdo))->forDate($context['visitDate']);
+        $staffFixed = [...($companion['occupancy'] ?? []), ...RosterStaffTasks::fixed($staffTasks)];
         $searchCatalog = $this->staff === null ? null : array_column($this->staff->membersByIds(array_values(array_unique([...$staffIds, ...($cookStaffId === null ? [] : [$cookStaffId])]))), null, 'id');
         $fixedLessons = $this->fixedLessonOccupancy($planId, $context['visitDate'], $companion);
         foreach ($compressionLevels as $compressionLevel) {
@@ -432,7 +434,7 @@ final readonly class RosterAutoGenerator
                     $preferGeoFortKe,
                     $cookStaffId,
                     $plannerModulePreferences,
-                    $companion['occupancy'] ?? [],
+                    $staffFixed,
                     $planId, $companion['pairId'] ?? null, $searchCatalog,
                 );
 
@@ -561,7 +563,7 @@ final readonly class RosterAutoGenerator
                     $preferGeoFortKe,
                     $cookStaffId,
                     $plannerModulePreferences,
-                    $companion['occupancy'] ?? [],
+                    $staffFixed,
                     $planId, $companion['pairId'] ?? null, $searchCatalog,
                 );
             }
@@ -637,14 +639,15 @@ final readonly class RosterAutoGenerator
             ];
         }
         $staffConflicts = [];
-        if ($companion !== null && $staffingMode === 'with_staff') {
+        if (($companion !== null || $staffTasks) && $staffingMode === 'with_staff') {
             $ownStaff = [];
             foreach ($proposal as $i => $session) {
                 $ids = $session['assignedStaffIds'];
                 if ($session['moduleKey'] === 'Voedsel-Innovatie' && $cookStaffId !== null) $ids[] = $cookStaffId;
                 $ownStaff[] = [...$this->proposalOccupancy($planId, [$session])[0], 'sessionId'=>$i+1, 'groupIds'=>$session['groupIds'], 'staffIds'=>array_values(array_unique($ids))];
             }
-            $day = (new RosterDayRules($this->config))->validate([
+            $staffConflicts = RosterStaffTasks::conflicts($staffTasks, $ownStaff);
+            $day = $companion === null ? ['errors' => []] : (new RosterDayRules($this->config))->validate([
                 ['planId'=>$planId,'pairId'=>$companion['pairId'],'revision'=>$context['revision'],'visitDate'=>$context['visitDate'],'schoolName'=>'Deze school','cookStaffId'=>$cookStaffId,'occupancy'=>$ownStaff],
                 ['planId'=>$companion['planId'],'pairId'=>$companion['pairId'],'revision'=>$companion['revision'],'visitDate'=>$context['visitDate'],'schoolName'=>'Gekoppelde school','cookStaffId'=>$companion['cookStaffId'],'occupancy'=>$companion['occupancy']],
             ]);
@@ -918,6 +921,7 @@ final readonly class RosterAutoGenerator
                 }
             }
 
+            RosterStaffTasks::assertForPlan($this->pdo, $planId);
             $revision = $this->plans->advanceRevision($planId, $actingAdminId);
 
             RosterPairGuard::staff($this->pdo, $planId);

@@ -49,6 +49,15 @@ export interface RosterPlannerModulePreference {
   moduleKeys: string[];
 }
 
+export interface RosterStaffTask {
+  id: number;
+  planId: number;
+  staffId: number;
+  label: string;
+  startTime: string;
+  endTime: string;
+}
+
 export interface RosterStaffMember {
   id: number;
   name: string;
@@ -289,6 +298,7 @@ export interface DashboardRosterPlan {
       templateNote: string;
     };
     staffCatalog: RosterStaffMember[];
+    staffTasks?: RosterStaffTask[];
     catalogRevision?: number;
     selectedStaffIds: number[];
     staffingSettings: RosterStaffingSettings;

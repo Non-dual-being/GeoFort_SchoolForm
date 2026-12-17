@@ -95,7 +95,7 @@ final readonly class RosterLifecycleService
             $occupancy = $this->validator->occupancy($data);
             $usedStaff = array_values(array_unique(array_merge([], ...array_column($occupancy, 'staffIds'))));
             // Selected teachers also appear in the accepted export, including their free rounds.
-            $usedStaff = array_values(array_unique([...$usedStaff, ...array_map('intval', array_column($data['selectedStaff'], 'staff_id'))]));
+            $usedStaff = array_values(array_unique([...$usedStaff, ...array_column($data['staffTasks'] ?? [], 'staffId'), ...array_map('intval', array_column($data['selectedStaff'], 'staff_id'))]));
             $data['staff'] = array_values(array_filter($data['staff'], static fn (array $s): bool => in_array((int) $s['id'], $usedStaff, true)));
             $data['skills'] = array_values(array_filter($data['skills'], static fn (array $s): bool => in_array((int) $s['staff_id'], $usedStaff, true)));
             $view['planning']['staffCatalog'] = array_values(array_filter($view['planning']['staffCatalog'], static fn (array $s): bool => in_array($s['id'], $usedStaff, true)));

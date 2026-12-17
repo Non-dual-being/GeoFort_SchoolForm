@@ -52,6 +52,7 @@ final class DashboardBootstrapService
             rosterStaffDeactivateCsrfToken: $this->csrfTokenService->getOrCreate('deactivate-roster-staff'),
             rosterStaffSelectionCsrfToken: $this->csrfTokenService->getOrCreate('update-roster-staff-selection'),
             rosterResetSessionsCsrfToken: $this->csrfTokenService->getOrCreate('reset-roster-sessions'),
+            rosterStaffTaskCsrfToken: $this->csrfTokenService->getOrCreate('change-roster-staff-task'),
             bookingSchoolContactCsrfToken: $this->csrfTokenService->getOrCreate('update-booking-school-contact'),
             bookingCjpCsrfToken: $this->csrfTokenService->getOrCreate('update-booking-cjp'),
             calendarDateManagementCsrfToken: $this->csrfTokenService->getOrCreate('manage-calendar-date'),

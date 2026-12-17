@@ -30,7 +30,7 @@ final class StaffDeploymentInsights
                     if ($start < $end) $possible[] = ['date'=>$date,'start'=>$start,'end'=>$end];
                 }
             }
-            $gap = max(0, StaffDeploymentService::minutes($possible) - $lessons);
+            $gap = max(0, StaffDeploymentService::minutes([...$possible, ...$events]) - $lessons);
             $minutes = $filters['costBasis'] === 'span' ? $span : $lessons;
             $minutes += (int)$filters['extraMinutes'];
             $rates = array_values(array_filter($members[$id]['costRates'] ?? [], fn($r) => $r['validFrom'] <= $date && ($r['validTo'] === null || $r['validTo'] >= $date)));

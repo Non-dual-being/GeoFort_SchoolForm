@@ -7,6 +7,7 @@ import RosterJointTimeline from './RosterJointTimeline.vue';
 import RosterStaffLetter from './RosterStaffLetter.vue';
 import RosterJointIssues from './RosterJointIssues.vue';
 import {ChevronDown} from 'lucide-vue-next';
+import RosterStaffTasks from './RosterStaffTasks.vue';
 import RosterJointStaffTimeline from './RosterJointStaffTimeline.vue';
 import RosterJointFinalization from './RosterJointFinalization.vue';
 import {adminBootstrapKey} from '../../types/admin';
@@ -48,7 +49,7 @@ const selectedKey=computed(()=>selected.value?`${selected.value.planId}:${select
 const locked=computed(()=>selectedPlan.value?.status==='published');
 const approvedIds=computed(()=>(options.value.approvedStaff??[]).map(p=>p.id));
 const activeIds=computed(()=>[...new Set(state.value.flatMap(p=>p.sessions.flatMap(s=>[s.cook,...s.groups.flatMap(g=>g.staffIds)]))).values()].filter(Boolean));
-const letterIds=ref([...new Set([...props.loaded.existing,...(props.loaded.options?.approvedStaff??[]).map(a=>a.id)])].sort((a,b)=>name(a).localeCompare(name(b),'nl')));
+const letterIds=ref([...new Set([...props.loaded.existing,...props.plans.flatMap(p => (p.planning.staffTasks ?? []).map(t => t.staffId)),...(props.loaded.options?.approvedStaff??[]).map(a=>a.id)])].sort((a,b)=>name(a).localeCompare(name(b),'nl')));
 watch(activeIds,ids=>{for(const id of [...ids].sort((a,b)=>name(a).localeCompare(name(b),'nl')))if(!letterIds.value.includes(id))letterIds.value.push(id);},{immediate:true});
 function alphabet(index:number){let code='';for(let n=index+1;n>0;n=Math.floor((n-1)/26))code=String.fromCharCode(65+(n-1)%26)+code;return code;}
 const letters=computed(()=>Object.fromEntries(letterIds.value.map((id,i)=>[id,alphabet(i)])));
@@ -227,6 +228,7 @@ function describe(v:string|number[]){return typeof v==='string'?v:v.map(name).jo
     <p v-if="view==='lessons'" class="joint-workspace__hint">{{editMode==='modules'?'Klik op een module om die met een andere module binnen dezelfde school te wisselen. De lesblokken blijven staan.':'Klik op de docentletters in een les om begeleiding te vervangen of om te wisselen.'}}</p>
     <RosterJointTimeline :plans="plans" :state="state" :mode="editMode" :letters="letters" :approved="approvedIds" :highlighted-staff-id="highlightedStaffId" :selected="selectedKey" :initial-school-id="initialSchoolId" :readonly="view==='changes'||busy||readOnly" @select="select" />
     <RosterJointStaffTimeline :plans="presentedPlans" :letters="letters" :approved="approvedIds" />
+    <RosterStaffTasks :plans="plans" :disabled="dirty || busy" :approved="approvedIds" @changed="emit('refresh')" />
     <section v-if="view==='changes'" ref="comparison" class="admin-card joint-workspace__changes"><h2>Bekijk wat verandert</h2>
       <p v-for="id in approvalChanges" :key="id"><strong>{{name(id)}}</strong>: {{approvedIds.includes(id)?'rooster goedgekeurd en vastgezet':'rooster vrijgegeven'}}.</p>
       <div v-if="search" class="joint-workspace__metrics"><p>Medewerkers <strong>{{search.before.people}} → {{search.after.people}}</strong></p><p>Betaalde tussenminuten <strong>{{search.before.paidGapMinutes}} → {{search.after.paidGapMinutes}}</strong></p><p>Open plekken <strong>{{search.before.unfilledAssignments}} → {{search.after.unfilledAssignments}}</strong></p><p>KE bij school <strong>{{search.before.keSchoolAssignments}} → {{search.after.keSchoolAssignments}}</strong></p></div>
@@ -251,7 +253,7 @@ function describe(v:string|number[]){return typeof v==='string'?v:v.map(name).jo
         <button v-if="selectedMeta.schoolSupervisionAllowed&&!selected.cook" :disabled="selectedAssignmentPinned" @click="setStaff(0,'school')">Schoolbegeleiding gebruiken</button>
         <p v-if="candidateBusy" role="status">Geschiktheid en inzet controleren…</p>
         <div v-if="adding!==null" class="joint-workspace__addition"><strong>{{name(adding)}} toevoegen aan de dagselectie</strong><p>Bevestig de beschikbaarheid voor deze bezoekdag.</p><label>Van <input v-model="availabilityStart" type="time"></label><label>Tot <input v-model="availabilityEnd" type="time"></label><AdminButton @click="confirmAddition">Beschikbaarheid bevestigen</AdminButton></div>
-        <ul class="joint-workspace__candidates"><li v-for="c in filteredCandidates" :key="c.id"><button :disabled="candidateBusy||!c.qualified||c.reasons.length>0||selectedAssignmentPinned||isCurrentCandidate(c)" @click="pick(c)"><strong>{{letters[c.id]?letters[c.id]+' · ':''}}{{name(c.id)}}</strong><small v-if="isCurrentCandidate(c)">Al toegewezen aan deze les</small><small>{{loaded.members.find(m=>m.id===c.id)?.employmentType==='volunteer'?'Vrijwilliger':'Betaald'}} · {{c.selected?'In dagselectie':'Beschikbaarheid nog bevestigen'}}</small><span v-if="!c.uses.length">Nog niet ingezet</span><span v-for="(use,i) in c.uses" :key="i">{{use.planId===0?'Ander rooster':single?'Dit rooster':`School ${plans.findIndex(p=>p.id===use.planId)+1}`}} · {{use.start}}–{{use.end}}</span><small v-for="reason in c.reasons" :key="reason">{{reason}}</small></button></li></ul>
+        <ul class="joint-workspace__candidates"><li v-for="c in filteredCandidates" :key="c.id"><button :disabled="candidateBusy||!c.qualified||c.reasons.length>0||selectedAssignmentPinned||isCurrentCandidate(c)" @click="pick(c)"><strong>{{letters[c.id]?letters[c.id]+' · ':''}}{{name(c.id)}}</strong><small v-if="isCurrentCandidate(c)">Al toegewezen aan deze les</small><small>{{loaded.members.find(m=>m.id===c.id)?.employmentType==='volunteer'?'Vrijwilliger':'Betaald'}} · {{c.selected?'In dagselectie':'Beschikbaarheid nog bevestigen'}}</small><span v-if="!c.uses.length">Nog niet ingezet</span><span v-for="(use,i) in c.uses" :key="i">{{use.planId===0?'Ander rooster':single?'Dit rooster':`School ${plans.findIndex(p=>p.id===use.planId)+1}`}} · {{use.start}}–{{use.end}}{{ use.taskLabel ? ' · ' + use.taskLabel : '' }}</span><small v-for="reason in c.reasons" :key="reason">{{reason}}</small></button></li></ul>
         </template>
         </template>
       </template>

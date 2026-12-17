@@ -16,6 +16,11 @@ final readonly class RosterValidationSqlRepository
         return (new BookingProgramAccessSqlRepository($this->pdo))->policy();
     }
 
+    public function tasksForDate(string $date): array
+    {
+        return (new RosterStaffTaskSqlRepository($this->pdo))->forDate($date);
+    }
+
     public function pairForPlan(int $planId): ?array
     {
         return (new RosterPairSqlRepository($this->pdo))->forPlan($planId);
@@ -47,6 +52,7 @@ final readonly class RosterValidationSqlRepository
             'context' => $this->rows('SELECT * FROM roster_manual_plan_context WHERE roster_plan_id = ?', [$planId])[0] ?? null,
             'groups' => $this->rows('SELECT * FROM roster_groups WHERE roster_plan_id = ? ORDER BY position, id', [$planId]),
             'sessions' => $sessions,
+            'staffTasks' => (new \GeoFort\Services\Sql\RosterStaffTaskSqlRepository($this->pdo))->forPlan($planId),
             // Include incoming links too: a group may wrongly point to another plan's session.
             'links' => $this->rows('SELECT sg.*, s.roster_plan_id AS session_plan_id, g.roster_plan_id AS group_plan_id
                 FROM roster_session_groups sg LEFT JOIN roster_sessions s ON s.id = sg.roster_session_id

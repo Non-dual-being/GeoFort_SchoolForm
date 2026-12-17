@@ -56,9 +56,22 @@ const server = await createServer({ root, configFile: false, envDir: false, publ
         const send = (data, status = 200) => { res.statusCode = status; res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(data)); };
         try {
           request.body = body ? JSON.parse(body) : null;
-          const current = plans.get(Number(url.searchParams.get('id') ?? request.body?.planId));
+          const current = plans.get(Number(url.searchParams.get('id') ?? url.searchParams.get('planId') ?? request.body?.planId));
           if (url.pathname === '/api/admin/rosters/show.php') { send({ ok: true, data: { plan: current } }); return; }
+          if (url.pathname === '/api/admin/rosters/validate.php') {
+            assert.equal(Number(url.searchParams.get('expectedRevision')), current.revision);
+            await pause(150);
+            send({ ok: true, data: { validation: { planId: current.id, revision: current.revision, valid: true, errors: [], warnings: [] } } }); return;
+          }
           assert.equal(req.method, 'POST');
+          if (url.pathname === '/api/admin/rosters/staff-task.php') {
+            assert.equal(request.token, 'task-only-token');
+            assert.equal(request.body.expectedRevision, current.revision);
+            assert.equal(request.body.action, 'save');
+            current.planning.staffTasks = [{ ...request.body, id: 1 }];
+            current.revision++;
+            send({ ok: true, data: { revision: current.revision } }); return;
+          }
           await pause(450);
           if (url.pathname === '/api/admin/rosters/reset-sessions.php') {
             assert.equal(request.token, 'reset-only-token');
@@ -89,7 +102,7 @@ const server = await createServer({ root, configFile: false, envDir: false, publ
     load(id) { if (id !== '\0reset-fixture') return; return `import {createApp,h} from 'vue';import {createRouter,createWebHashHistory,RouterView} from 'vue-router';
       import Detail from '/resources/js/admin/views/DashboardRosterDetailView.vue';import {adminBootstrapKey} from '/resources/js/admin/types/admin.ts';import '/resources/css/admin.css';
       const Stub={render:()=>h('p','Vervolgpagina')};const router=createRouter({history:createWebHashHistory(),routes:[{path:'/rosters/:id',name:'roster-detail',component:Detail},{path:'/rosters',name:'rosters',component:Stub},{path:'/create',name:'roster-create',component:Stub}]});
-      const app=createApp({render:()=>h(RouterView)});app.use(router);app.provide(adminBootstrapKey,{rosterPlanCsrfToken:'plan-only-token',rosterSessionCsrfToken:'session-only-token',rosterGenerationCsrfToken:'generation-only-token',rosterResetSessionsCsrfToken:'reset-only-token',rosterReopenCsrfToken:'reopen-only-token'});app.mount('#app');`; },
+      const app=createApp({render:()=>h(RouterView)});app.use(router);app.provide(adminBootstrapKey,{rosterPlanCsrfToken:'plan-only-token',rosterSessionCsrfToken:'session-only-token',rosterGenerationCsrfToken:'generation-only-token',rosterStaffTaskCsrfToken:'task-only-token',rosterResetSessionsCsrfToken:'reset-only-token',rosterReopenCsrfToken:'reopen-only-token'});app.mount('#app');`; },
   }], server: { host: '127.0.0.1', port: 0, watch: null, hmr: false }, logLevel: 'error' });
 let browser, socket, cdp;
 async function until(callback, message) {
@@ -134,6 +147,58 @@ try {
   await cdp('Runtime.enable'); await cdp('Page.enable');
   await cdp('Emulation.setDeviceMetricsOverride', { width: 1360, height: 1000, deviceScaleFactor: 1, mobile: false });
   await navigate(1);
+  if (process.argv.includes('--staff-tasks')) {
+    const finalize = button('Definitief maken');
+    const disabled = el => '(' + el + ')?.getAttribute("aria-disabled")';
+    const checks = () => requests.filter(r => r.path.endsWith('/validate.php')).length;
+    assert.equal(await evaluate(disabled(finalize)), 'true');
+    const center = await evaluate('(()=>{const r=(' + finalize + ').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()');
+    await cdp('Input.dispatchMouseEvent', { type:'mouseMoved', ...center });
+    const hint = 'document.getElementById((' + finalize + ').getAttribute("aria-describedby"))';
+    await ready('getComputedStyle(' + hint + ').opacity==="1"');
+    assert.match(await evaluate(hint + '.textContent'), /eerst.*Rooster controleren/);
+    await screenshot('disabled-action');
+    await evaluate('(' + finalize + ').focus()');
+    await key('Escape', 'Escape', 27);
+    await ready('getComputedStyle(' + hint + ').opacity==="0"');
+    await evaluate('(' + finalize + ').blur(); (' + finalize + ').focus()');
+    await ready('getComputedStyle(' + hint + ').opacity==="1"');
+    await cdp('Emulation.setDeviceMetricsOverride', { width:390, height:980, deviceScaleFactor:1, mobile:true });
+    assert(await evaluate('document.documentElement.scrollWidth <= innerWidth && ' + hint + '.getBoundingClientRect().left >= 0'));
+    await cdp('Emulation.setDeviceMetricsOverride', { width:1360, height:1000, deviceScaleFactor:1, mobile:false });
+    await click('Definitief maken');
+    assert(!requests.some(r=>r.path.endsWith('/finalize.php')));
+    await click('Rooster controleren');
+    await ready(disabled(finalize) + '==="false"');
+    assert.equal(checks(), 1);
+    await cdp('Page.reload', {ignoreCache:true});
+    await until(()=>checks() === 2, 'Return should run server validation');
+    await ready(disabled(finalize) + '==="false"');
+    await click('Beheren');
+    await ready('Boolean(' + button('Medewerkerstaken') + ')');
+    await click('Medewerkerstaken');
+    await click('Taak toevoegen');
+    await evaluate(`(()=>{
+      const fields=document.querySelectorAll('.staff-tasks form input,.staff-tasks form select');
+      for(const [index,value] of ['Opbouw Globe','1','09:00','09:30'].entries()){
+        fields[index].value=value;
+        fields[index].dispatchEvent(new Event(fields[index].tagName==='SELECT'?'change':'input',{bubbles:true}));
+      }
+    })()`);
+    await screenshot('task-form');
+    await click('Taak opslaan');
+    await ready("document.querySelector('.staff-tasks li')?.textContent.includes('Opbouw Globe')");
+    assert.equal(await evaluate(disabled(finalize)), 'true');
+    assert.equal(checks(), 2, 'New revision must invalidate the previous check');
+    await click('Bekijken');
+    await ready("document.querySelector('.joint-overview')?.textContent.includes('Taak · Opbouw Globe')");
+    await evaluate("document.querySelector('.joint-overview').scrollIntoView()");
+    await screenshot('staff-task');
+    await navigate(3);
+    assert.equal(await evaluate(disabled(button('Beheren'))), 'true');
+    assert.deepEqual(errors, []); assert.deepEqual(consoleErrors, []);
+    console.log('PASS hover, disabled click, server recheck, task save, revision invalidation, staff timeline and published lock. ' + output);
+  } else {
   for (const width of [1360, 390]) {
     await cdp('Emulation.setDeviceMetricsOverride', { width, height: 1000, deviceScaleFactor: 1, mobile: false });
     assert.equal(await evaluate("document.documentElement.scrollWidth<=innerWidth && getComputedStyle(document.querySelector('.admin-roster-reset-help')).display==='block'"), true, 'Reset explanation wraps without page overflow');
@@ -200,6 +265,7 @@ try {
   assert(requests.every(request => request.path.startsWith('/api/admin/rosters/')));
   fs.writeFileSync(path.join(output, 'checks.json'), JSON.stringify({ result: 'passed', requests, widths: [1360, 390], rounds: expectedRows, errors, consoleErrors }, null, 2));
   console.log('PASS reset dialog/cancel/focus/loading, own CSRF/revision, error/conflict/no-op, saved rounds after manual save, published/reopen; synthetic HTTP only. Artifacts: ' + output);
+  }
 } catch (error) {
   if (cdp) { try { const state = await cdp('Runtime.evaluate', { expression: 'document.documentElement.outerHTML', returnByValue: true }); fs.writeFileSync(path.join(output, 'failure.json'), JSON.stringify({ requests, errors, consoleErrors, html: state.result.value }, null, 2)); } catch {} }
   console.error('Browser artifacts: ' + output); throw error;

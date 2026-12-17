@@ -473,6 +473,7 @@ final readonly class RosterPlanService
             );
             $this->plans->saveManualModuleKeys($planId, $moduleKeys);
             $this->plans->convertBookingPlanToCustom($planId, $booking->visitDate);
+            (new RosterStaffTaskService($this->pdo))->validateNewDate($planId);
             RosterPairGuard::groups($this->pdo, $planId);
             $this->plans->advanceRevision($planId, $actingAdminId);
 
@@ -1197,6 +1198,7 @@ final readonly class RosterPlanService
         return [
             'modules' => $modules,
             'sessions' => $sessions,
+            'staffTasks' => (new \GeoFort\Services\Sql\RosterStaffTaskSqlRepository($this->pdo))->forPlan($planId),
             'generation' => [
                 'defaultRounds' => $this->generationTemplates?->defaultRounds(
                     $program,

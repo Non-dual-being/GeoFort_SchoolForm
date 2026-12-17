@@ -36,15 +36,18 @@ final readonly class StaffDeploymentService
             $city=(string)($context['city']??$context['plaats']??'');
             $opportunities[(int)$p['id']]=$source['occupancy']??$this->validator->occupancy($d);
             $names=array_column($d['staff'],'display_name','id');
-            foreach($opportunities[(int)$p['id']] as $slot){
+            $slots = [...$opportunities[(int)$p['id']], ...RosterStaffTasks::fixed($d['staffTasks'] ?? [])];
+            foreach($slots as $slot){
+                $isTask = !empty($slot['isStaffTask']);
                 foreach(array_unique($slot['staffIds']) as $id){
                     $id=(int)$id;$m=$members[$id]??null;
                     $entries[]=['staffId'=>$id,'name'=>$m['name']??$names[$id]??"Medewerker $id",'employment'=>$m['employmentType']??'unknown',
                         'date'=>$p['visit_date'],'planId'=>(int)$p['id'],'school'=>$school,'schoolKey'=>mb_strtolower(trim($school).'|'.trim($city)),
                         'programVariant'=>$variant,'programLabel'=>\GeoFort\Booking\BookingProgramVariant::label($variant),
                         'status'=>$status,'rosterStatus'=>$p['status'],'start'=>$slot['startTime'],'end'=>$slot['endTime'],
-                        'module'=>$slot['moduleKey'],'moduleLabel'=>BookingProgramConfig::MODULE_LABELS[$slot['moduleKey']]??$slot['moduleKey'],
-                        'role'=>$id===(int)($slot['cookStaffId']??0)?'Kok':'Begeleider','sessionId'=>(int)$slot['sessionId']];
+                        'module'=>$isTask ? 'task:'.$slot['label'] : $slot['moduleKey'],
+                        'moduleLabel'=>$isTask ? 'Taak · '.$slot['label'] : (BookingProgramConfig::MODULE_LABELS[$slot['moduleKey']]??$slot['moduleKey']),
+                        'role'=>$isTask ? 'Taak' : ($id===(int)($slot['cookStaffId']??0)?'Kok':'Begeleider'),'sessionId'=>(int)$slot['sessionId']];
                 }
             }
         }
@@ -75,6 +78,7 @@ final readonly class StaffDeploymentService
             usort($details,fn($a,$b)=>strcmp($a['module'].$a['role'],$b['module'].$b['role']));
             $out[]=['id'=>(int)$id,'name'=>$all[0]['name'],'employment'=>$all[0]['employment'],'minutes'=>self::minutes($active),'statuses'=>$statuses,
                 'schools'=>count(array_unique(array_column($active,'schoolKey'))),'days'=>count(array_unique(array_column($active,'date'))),
+                'taskMinutes'=>self::minutes(array_values(array_filter($active,fn($e)=>$e['role']==='Taak'))),
                 'guideMinutes'=>self::minutes(array_values(array_filter($active,fn($e)=>$e['role']==='Begeleider'))),'cookMinutes'=>self::minutes(array_values(array_filter($active,fn($e)=>$e['role']==='Kok'))),
                 'conceptMinutes'=>self::minutes(array_values(array_filter($active,fn($e)=>$e['rosterStatus']==='concept'))),'publishedMinutes'=>self::minutes(array_values(array_filter($active,fn($e)=>$e['rosterStatus']==='published'))),'modules'=>$details];
         }

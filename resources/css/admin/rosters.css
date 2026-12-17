@@ -2900,6 +2900,16 @@
   gap: 0.65rem;
 }
 
+.roster-check-status {
+  grid-column: 1 / -1;
+  font-size: .86rem;
+  color: #475b78;
+  line-height: 1.4;
+  margin: 0;
+}
+.roster-check-status + .admin-button { grid-column: 1 / -1; }
+.roster-check-status.is-ready { color: #176345; font-weight: 600; }
+
 .admin-roster-detail__action-grid .admin-button {
   width: 100%;
   min-width: 0;

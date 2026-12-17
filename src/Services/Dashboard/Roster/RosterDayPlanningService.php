@@ -168,6 +168,7 @@ final readonly class RosterDayPlanningService
                     }
                 }
             }
+            RosterStaffTasks::assertForPlan($this->pdo, $targetId);
             $expectedRevisions[$targetId] = $repository->advanceRevision($targetId, $adminId);
             $result = $this->preview($expectedRevisions);
             if ($result['lessons']['status'] !== 'candidate_found') {

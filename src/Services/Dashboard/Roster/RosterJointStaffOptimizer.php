@@ -145,7 +145,7 @@ final class RosterJointStaffOptimizer
         $byStaff = []; $modules = [];
         foreach ($fixed as $row) foreach ($row['staffIds'] as $id) {
             $byStaff[$id][] = $row;
-            if ($id !== ($row['cookStaffId'] ?? null)) $modules[$id][RosterPlanningConfig::teachingFamily($row['moduleKey'])] = true;
+            if (empty($row['isStaffTask']) && $id !== ($row['cookStaffId'] ?? null)) $modules[$id][RosterPlanningConfig::teachingFamily($row['moduleKey'])] = true;
         }
         $rows=[];
         foreach ($tasks as $i => $task) {
