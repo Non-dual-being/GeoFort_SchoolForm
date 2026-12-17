@@ -12,6 +12,7 @@ $db = DisposableBookingMariaDb::create('staff_tasks');
 try {
     $pdo = $db->pdo;
     RosterLifecycleFixtures::schema($pdo);
+    $pdo->exec(file_get_contents(dirname(__DIR__, 2) . '/database/sql/2026-11-06_create_joint_workspace_events.sql'));
     $pdo->exec(file_get_contents(dirname(__DIR__, 2) . '/database/sql/2026-12-17_create_roster_staff_tasks.sql'));
     $s = RosterLifecycleFixtures::services($pdo);
     $service = new RosterStaffTaskService($pdo);
@@ -27,9 +28,14 @@ try {
     };
     $plan = RosterLifecycleFixtures::validPlan($pdo, $s);
     $id = $plan['id'];
+    $availability = static fn(int $pid, int $revision) => $save(['action'=>'availability','planId'=>$pid,'expectedRevision'=>$revision]);
+    $reject(['action'=>'availability','planId'=>$id,'expectedRevision'=>2], 'STALE_REVISION');
+    $reject(['action'=>'availability','planId'=>$id,'expectedRevision'=>1,'taskId'=>1], 'INVALID_TASK');
     $slots = $s['validator']->occupancy($s['raw']->load($id));
     $first = $slots[0];
     $staffId = $first['staffIds'][0];
+    $available = $availability($id, 1);
+    $assert(in_array(['planId'=>$id,'staffId'=>$staffId,'start'=>$first['startTime'],'end'=>$first['endTime']], $available['busy'], true), 'Lesson not blocked in form');
     $base = ['planId' => $id, 'action' => 'save', 'expectedRevision' => 1, 'staffId' => $staffId,
         'startTime' => '09:00', 'endTime' => '09:30', 'label' => 'Opbouw Globe'];
     $reject(['label' => '   '] + $base, 'INVALID_TASK_LABEL');
@@ -41,6 +47,8 @@ try {
     $assert($save($base)['revision'] === 2, 'Create should advance revision');
     $reject($base, 'STALE_REVISION');
     $task = $s['service']->getPlan($id)['planning']['staffTasks'][0];
+    $day = $availability($id, 2);
+    $assert(in_array($task['id'], array_column($day['busy'], 'taskId'), true), 'Task missing from availability');
     $edit = ['expectedRevision' => 2, 'taskId' => $task['id']] + $base;
     $assert($save($edit)['revision'] === 2, 'No-op should preserve check');
     $reject(['expectedRevision' => 2, 'startTime' => '08:50'] + $base, 'STAFF_TASK_CONFLICT');
@@ -59,6 +67,8 @@ try {
     $assert($final['planning']['staffTasks'][0]['label'] === 'Opbouw Globe' && $getRow()['taskMinutes'] === 30, 'Task missing from final');
     $reject(['expectedRevision' => 6] + $base, 'PLAN_LOCKED');
     $other = RosterLifecycleFixtures::validPlan($pdo, $s);
+    $otherDay = $availability($other['id'], 1);
+    $assert(in_array($id, array_column($otherDay['busy'], 'planId'), true), 'Published school ignored by task availability');
     $reject(['planId' => $other['id']] + $base, 'STAFF_TASK_CONFLICT');
     $reject(['planId' => $other['id'], 'startTime' => $first['startTime'], 'endTime' => $first['endTime']] + $base, 'STAFF_TASK_CONFLICT');
     $reject(['planId' => $other['id'], 'expectedRevision' => 1] + $delete, 'TASK_NOT_FOUND');
@@ -101,6 +111,9 @@ try {
     $pairState = $pair->run($revisions, 'read', null, [], null, 1)['state'];
     $options['target'] = ['planId' => $fourthId, 'sessionId' => $pairState[1]['sessions'][0]['id'],
         'groupId' => $pairState[1]['sessions'][0]['groups'][0]['id'], 'cook' => false];
+    $pairedDay = $availability($fourthId, 1);
+    $assert(in_array($thirdId, array_column($pairedDay['busy'], 'planId'), true) && count(array_column($pairedDay['busy'], 'taskId')) === 1,
+        'Companion task ignored before editing');
     $both = $pair->run($revisions, 'candidates', $pairState, $options, null, 1);
     $choice = array_column($both['candidates'], null, 'id')[$staffId];
     $assert(str_contains(implode(' ', $choice['reasons']), 'Opbouw Globe'), 'Companion school did not block the task');
@@ -117,6 +130,16 @@ try {
     } finally {
         $pdo->rollBack();
     }
+
+    $shared = new \GeoFort\Services\Sql\RosterJointWorkspaceSqlRepository($pdo);
+    $shared->availability($thirdId, [['staff_id'=>$staffId,'availability_start'=>'09:45:00','availability_end'=>'15:00:00']]);
+    $limits = $availability($fourthId, 1)['limits'];
+    $assert(in_array(['staffId'=>$staffId,'start'=>'09:45','end'=>'15:00'], $limits, true), 'Pair availability was not shared');
+    $reject(['planId'=>$fourthId] + $base, 'STAFF_TASK_UNAVAILABLE');
+    $pairId = $s['raw']->pairForPlan($fourthId)['id'];
+    $shared->record($pairId, 1, [], [], ['approvedStaff'=>[['id'=>$staffId]]]);
+    $assert(in_array($staffId, $availability($fourthId, 1)['approved'], true), 'Approved member missing in task UI');
+    $reject(['planId'=>$fourthId] + $base, 'STAFF_APPROVED');
 
     echo "PASS: task create/edit/delete, adjacent lesson, conflicts across schools, revision, hours and frozen publication\n";
 } finally {

@@ -64,6 +64,14 @@ export function changeDashboardRosterLifecycle(action: "finalize" | "reopen", pl
   });
 }
 
+export function rosterTaskAvailability(planId: number, expectedRevision: number, token: string, signal: AbortSignal) {
+  return lifecycleRequest<import("./rosterTaskWindows").TaskAvailability>("/api/admin/rosters/staff-task.php", {
+    method: "POST", signal,
+    headers: { "Content-Type": "application/json", "X-CSRF-Token": token },
+    body: JSON.stringify({ action: "availability", planId, expectedRevision }),
+  });
+}
+
 type StaffTaskChange = { planId: number; expectedRevision: number } & (
   | { action: "delete"; taskId: number }
   | { action: "save"; taskId: number | null; staffId: number; label: string; startTime: string; endTime: string }

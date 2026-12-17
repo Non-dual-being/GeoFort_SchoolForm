@@ -41,6 +41,24 @@ function makePlan(id, status = 'concept') {
       staffingSettings: { staffingMode: 'with_staff', preferGeoFortKe: false, cookStaffId: null, plannerModulePreferences: [{ staffId: 1, moduleKeys: ['Earth-Watch'] }] } } });
 }
 const plans = new Map([[1, makePlan(1)], [2, makePlan(2)], [3, makePlan(3, 'published')]]);
+if (process.argv.includes('--staff-tasks')) {
+  const planning = plans.get(1).planning;
+  const finalRound = { type:'round', label:'Ronde 3', startTime:'12:35', endTime:'13:20' };
+  planning.rounds.splice(-1, 1, finalRound, {type:'departure', label:'Vertrek', startTime:'13:20', endTime:'13:35'});
+  planning.sessions.push({...structuredClone(sessions[0]), id:3, ...finalRound});
+  planning.staffCatalog.push({...staffCatalog[0], id:3, name:'Testdocent 3'});
+}
+const paired = [makePlan(5),makePlan(6)];
+if (process.argv.includes('--staff-tasks')) {
+  for (const p of paired) {
+    p.school.name = p.id === 5 ? 'Kompas' : 'Horizon';
+    p.planning.rounds = structuredClone(plans.get(1).planning.rounds);
+    plans.set(p.id,p);
+  }
+  paired[0].planning.sessions = structuredClone(plans.get(1).planning.sessions);
+  paired[1].planning.sessions = [{...sessions[0], id:4, startTime:'11:20', endTime:'11:40',
+    moduleKey:'Voedsel-Innovatie',moduleLabel:'Voedsel Innovatie',color:'#eadcf8',cookStaffId:1,staffAssignments:[]}];
+}
 const requests = [], errors = [], consoleErrors = [];
 let resetFailure = null;
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -67,7 +85,21 @@ const server = await createServer({ root, configFile: false, envDir: false, publ
           if (url.pathname === '/api/admin/rosters/staff-task.php') {
             assert.equal(request.token, 'task-only-token');
             assert.equal(request.body.expectedRevision, current.revision);
+            if (request.body.action === 'availability') {
+              const busy = (current.id===5 ? paired : [current]).flatMap(p=>p.planning.sessions.map(s => ({
+                planId:p.id, staffId:s.cookStaffId ?? s.staffAssignments[0].id, start:s.startTime, end:s.endTime
+              })));
+              for (const t of current.planning.staffTasks ?? []) busy.push({planId:1,taskId:t.id,staffId:t.staffId,start:t.startTime,end:t.endTime});
+              if(current.id===5){
+                send({ok:true,data:{busy,limits:[{staffId:1,start:'09:45',end:'14:30'}],approved:[2]}});return;
+              }
+              busy.push({planId:99,staffId:2,start:'10:20',end:'10:45'});
+              send({ok:true, data:{busy,limits:[],approved:[3]}}); return;
+            }
             assert.equal(request.body.action, 'save');
+            assert.equal(request.body.staffId, 1);
+            assert.equal(request.body.startTime, '09:05');
+            assert.equal(request.body.endTime, '09:30');
             current.planning.staffTasks = [{ ...request.body, id: 1 }];
             current.revision++;
             send({ ok: true, data: { revision: current.revision } }); return;
@@ -101,7 +133,9 @@ const server = await createServer({ root, configFile: false, envDir: false, publ
     resolveId(id) { if (id === '/reset-fixture.js') return '\0reset-fixture'; },
     load(id) { if (id !== '\0reset-fixture') return; return `import {createApp,h} from 'vue';import {createRouter,createWebHashHistory,RouterView} from 'vue-router';
       import Detail from '/resources/js/admin/views/DashboardRosterDetailView.vue';import {adminBootstrapKey} from '/resources/js/admin/types/admin.ts';import '/resources/css/admin.css';
-      const Stub={render:()=>h('p','Vervolgpagina')};const router=createRouter({history:createWebHashHistory(),routes:[{path:'/rosters/:id',name:'roster-detail',component:Detail},{path:'/rosters',name:'rosters',component:Stub},{path:'/create',name:'roster-create',component:Stub}]});
+      import Tasks from '/resources/js/admin/components/rosters/RosterStaffTasks.vue';
+      const Pair={render:()=>h(Tasks,{plans:${JSON.stringify(paired)},letters:{1:'A',2:'B'}})};
+      const Stub={render:()=>h('p','Vervolgpagina')};const router=createRouter({history:createWebHashHistory(),routes:[{path:'/paired',component:Pair},{path:'/rosters/:id',name:'roster-detail',component:Detail},{path:'/rosters',name:'rosters',component:Stub},{path:'/create',name:'roster-create',component:Stub}]});
       const app=createApp({render:()=>h(RouterView)});app.use(router);app.provide(adminBootstrapKey,{rosterPlanCsrfToken:'plan-only-token',rosterSessionCsrfToken:'session-only-token',rosterGenerationCsrfToken:'generation-only-token',rosterStaffTaskCsrfToken:'task-only-token',rosterResetSessionsCsrfToken:'reset-only-token',rosterReopenCsrfToken:'reopen-only-token'});app.mount('#app');`; },
   }], server: { host: '127.0.0.1', port: 0, watch: null, hmr: false }, logLevel: 'error' });
 let browser, socket, cdp;
@@ -177,17 +211,43 @@ try {
     await click('Beheren');
     await ready('Boolean(' + button('Medewerkerstaken') + ')');
     await click('Medewerkerstaken');
-    await click('Taak toevoegen');
+    await ready("document.querySelector('.task-offer--gap')");
+    const cell = (id,start) => 'document.querySelector(\'td[data-staff-id="'+id+'"][data-start="'+start+'"]\')';
+    const offer = (id,start) => cell(id,start) + '?.querySelector("button.task-offer")';
+    assert(!await evaluate(offer(1,'10:20')), 'Lesson must not offer a task');
+    assert.match(await evaluate(cell(2,'10:20') + '.textContent'), /ander rooster/);
+    assert.equal(await evaluate('document.querySelectorAll(".task-offer--gap").length'), 1);
+    assert(!await evaluate(offer(1,'12:05')), 'Lunch must not be a gap');
+    assert.match(await evaluate(offer(1,'13:35') + '.textContent'), /Na afloop.*60 min/);
+    await evaluate("document.querySelector('.joint-overview').scrollIntoView({block:'start'})");
+    await screenshot('task-grid');
+    await mouseClick(offer(1,'11:20'));
+    await ready("document.querySelector('.task-preview')");
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('.times select')].map(e=>e.value)"), ['11:20','12:05']);
+    assert(await evaluate("document.querySelector('.staff-tasks form option[value=\"3\"]').disabled"));
+    assert(!await evaluate("[...document.querySelectorAll('.times option')].some(o=>o.value==='10:20')"));
+    await mouseClick("document.querySelector('.staff-tasks form .actions button')");
+    await mouseClick(offer(1,'09:05'));
     await evaluate(`(()=>{
-      const fields=document.querySelectorAll('.staff-tasks form input,.staff-tasks form select');
-      for(const [index,value] of ['Opbouw Globe','1','09:00','09:30'].entries()){
-        fields[index].value=value;
-        fields[index].dispatchEvent(new Event(fields[index].tagName==='SELECT'?'change':'input',{bubbles:true}));
-      }
+      const input=document.querySelector('.staff-tasks form input');
+      input.value='Opbouw Globe';input.dispatchEvent(new Event('input',{bubbles:true}));
+      const until=document.querySelectorAll('.times select')[1];
+      until.value='09:30';until.dispatchEvent(new Event('change',{bubbles:true}));
+      document.querySelector('.joint-overview').scrollIntoView({block:'start'});
     })()`);
+    await ready("document.querySelector('.task-preview')?.textContent.includes('Opbouw Globe')");
+    await cdp('Emulation.setDeviceMetricsOverride', { width:390, height:980, deviceScaleFactor:1, mobile:true });
+    assert(await evaluate('document.documentElement.scrollWidth <= innerWidth'), 'Task form overflows on mobile');
+    await cdp('Emulation.setDeviceMetricsOverride', { width:1360, height:1000, deviceScaleFactor:1, mobile:false });
+    await evaluate("document.querySelector('.joint-overview').scrollIntoView({block:'start'})");
     await screenshot('task-form');
     await click('Taak opslaan');
     await ready("document.querySelector('.staff-tasks li')?.textContent.includes('Opbouw Globe')");
+    await ready("document.querySelector('button.task-saved')");
+    assert(!await evaluate(offer(1,'09:05')), 'Task must occupy the saved time');
+    await mouseClick("document.querySelector('button.task-saved')");
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('.times select')].map(e=>e.value)"), ['09:05','09:30']);
+    await mouseClick("document.querySelector('.staff-tasks form .actions button')");
     assert.equal(await evaluate(disabled(finalize)), 'true');
     assert.equal(checks(), 2, 'New revision must invalidate the previous check');
     await click('Bekijken');
@@ -196,6 +256,19 @@ try {
     await screenshot('staff-task');
     await navigate(3);
     assert.equal(await evaluate(disabled(button('Beheren'))), 'true');
+    await cdp('Page.navigate', {url:'http://127.0.0.1:' + port + '/#/paired'});
+    await ready("document.querySelector('.task-offer--gap')");
+    assert.match(await evaluate(cell(1,'11:20') + '.textContent'), /Kok · Voedsel Innovatie/);
+    assert(!await evaluate(offer(1,'11:20')), 'Cook at school 2 cannot take a task at school 1');
+    assert.match(await evaluate(offer(1,'11:40') + '.textContent'), /Tussenuur.*25 min/);
+    assert.match(await evaluate(offer(1,'09:45') + '.textContent'), /Vooraf.*20 min/);
+    assert(!await evaluate('document.querySelector(\'td[data-staff-id="2"] .task-offer\')'), 'Approved employee has editable cells');
+    await screenshot('paired-task-grid');
+    await mouseClick(offer(1,'11:40'));
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('.times select')].map(e=>e.value)"),['11:40','12:05']);
+    await evaluate("const school=document.querySelector('.staff-tasks form select');school.value='6';school.dispatchEvent(new Event('change',{bubbles:true}))");
+    await ready("document.querySelector('.task-preview')?.textContent.includes('School 2')");
+    assert(!await evaluate("[...document.querySelectorAll('.times option')].some(o=>o.value==='11:30')"));
     assert.deepEqual(errors, []); assert.deepEqual(consoleErrors, []);
     console.log('PASS hover, disabled click, server recheck, task save, revision invalidation, staff timeline and published lock. ' + output);
   } else {

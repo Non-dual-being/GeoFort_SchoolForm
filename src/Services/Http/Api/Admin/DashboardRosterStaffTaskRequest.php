@@ -13,11 +13,19 @@ final readonly class DashboardRosterStaffTaskRequest
         public int $expectedRevision,
         public ?int $taskId,
         public ?array $task,
+        public bool $availabilityOnly = false,
     ) {}
 
     public static function fromArray(mixed $payload): self
     {
         $invalid = new RosterPlanException('INVALID_TASK', 422, 'Controleer de medewerker en de gegevens van de taak.');
+        if (is_array($payload) && ($payload['action'] ?? null) === 'availability') {
+            if (array_diff(array_keys($payload), ['action', 'planId', 'expectedRevision'])) throw $invalid;
+            foreach (['planId', 'expectedRevision'] as $key) {
+                if (!is_int($payload[$key] ?? null) || $payload[$key] <= 0) throw $invalid;
+            }
+            return new self($payload['planId'], $payload['expectedRevision'], null, null, true);
+        }
         if (!is_array($payload) || !in_array($payload['action'] ?? null, ['save', 'delete'], true)) throw $invalid;
         $delete = $payload['action'] === 'delete';
         $fields = ['action', 'planId', 'expectedRevision', 'taskId'];

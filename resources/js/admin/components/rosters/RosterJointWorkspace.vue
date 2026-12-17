@@ -8,7 +8,6 @@ import RosterStaffLetter from './RosterStaffLetter.vue';
 import RosterJointIssues from './RosterJointIssues.vue';
 import {ChevronDown} from 'lucide-vue-next';
 import RosterStaffTasks from './RosterStaffTasks.vue';
-import RosterJointStaffTimeline from './RosterJointStaffTimeline.vue';
 import RosterJointFinalization from './RosterJointFinalization.vue';
 import {adminBootstrapKey} from '../../types/admin';
 import type {DashboardRosterPlan} from '../../types/roster';
@@ -227,8 +226,7 @@ function describe(v:string|number[]){return typeof v==='string'?v:v.map(name).jo
     </section>
     <p v-if="view==='lessons'" class="joint-workspace__hint">{{editMode==='modules'?'Klik op een module om die met een andere module binnen dezelfde school te wisselen. De lesblokken blijven staan.':'Klik op de docentletters in een les om begeleiding te vervangen of om te wisselen.'}}</p>
     <RosterJointTimeline :plans="plans" :state="state" :mode="editMode" :letters="letters" :approved="approvedIds" :highlighted-staff-id="highlightedStaffId" :selected="selectedKey" :initial-school-id="initialSchoolId" :readonly="view==='changes'||busy||readOnly" @select="select" />
-    <RosterJointStaffTimeline :plans="presentedPlans" :letters="letters" :approved="approvedIds" />
-    <RosterStaffTasks :plans="plans" :disabled="dirty || busy" :approved="approvedIds" @changed="emit('refresh')" />
+    <RosterStaffTasks :plans="presentedPlans" :letters="letters" :disabled="dirty || busy || view==='changes'" :approved="approvedIds" @changed="emit('refresh')" />
     <section v-if="view==='changes'" ref="comparison" class="admin-card joint-workspace__changes"><h2>Bekijk wat verandert</h2>
       <p v-for="id in approvalChanges" :key="id"><strong>{{name(id)}}</strong>: {{approvedIds.includes(id)?'rooster goedgekeurd en vastgezet':'rooster vrijgegeven'}}.</p>
       <div v-if="search" class="joint-workspace__metrics"><p>Medewerkers <strong>{{search.before.people}} → {{search.after.people}}</strong></p><p>Betaalde tussenminuten <strong>{{search.before.paidGapMinutes}} → {{search.after.paidGapMinutes}}</strong></p><p>Open plekken <strong>{{search.before.unfilledAssignments}} → {{search.after.unfilledAssignments}}</strong></p><p>KE bij school <strong>{{search.before.keSchoolAssignments}} → {{search.after.keSchoolAssignments}}</strong></p></div>

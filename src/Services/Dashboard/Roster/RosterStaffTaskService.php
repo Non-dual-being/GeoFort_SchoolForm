@@ -19,6 +19,7 @@ final readonly class RosterStaffTaskService
         $id = $request->planId;
         $plans = new RosterPlanSqlRepository($this->pdo);
         $raw = new RosterValidationSqlRepository($this->pdo);
+        if ($request->availabilityOnly) return $this->availability($request, $raw);
         $date = $plans->findById($id)['visit_date'] ?? null;
         if (!$date) throw new RosterPlanException('PLAN_NOT_FOUND', 404, 'Het rooster bestaat niet.');
 
@@ -60,6 +61,63 @@ final readonly class RosterStaffTaskService
         }
     }
 
+    /** Read only. The save path rechecks these same constraints under the day lock. */
+    private function availability(DashboardRosterStaffTaskRequest $request, RosterValidationSqlRepository $raw): array
+    {
+        $id = $request->planId;
+        $data = $raw->load($id);
+        if (!$data || $data['plan']['status'] !== 'concept' || (int) $data['plan']['revision'] !== $request->expectedRevision) {
+            throw new RosterPlanException('STALE_REVISION', 409, 'Het rooster is gewijzigd. Laad het opnieuw om taken te plannen.');
+        }
+        $pair = $raw->pairForPlan($id);
+        $options = $pair
+            ? (new RosterJointWorkspaceSqlRepository($this->pdo))->options($pair['id'])
+            : (new RosterSingleWorkspaceSqlRepository($this->pdo))->options($id);
+        $busy = $limits = [];
+        foreach ($this->dayPlans($data, $raw) as [$planId, $source, $slots]) {
+            if ($planId === $id || in_array($planId, $pair['planIds'] ?? [], true)) {
+                foreach ($source['selectedStaff'] ?? [] as $member) {
+                    if (empty($member['availability_start']) && empty($member['availability_end'])) continue;
+                    $limits[] = [
+                        'staffId' => (int) $member['staff_id'],
+                        'start' => substr(($member['availability_start'] ?? null) ?: '00:00', 0, 5),
+                        'end' => substr(($member['availability_end'] ?? null) ?: '23:59', 0, 5),
+                    ];
+                }
+            }
+            foreach ($slots as $slot) {
+                foreach ($slot['staffIds'] as $staffId) {
+                    $busy[] = ['planId' => $planId, 'staffId' => $staffId, 'start' => $slot['startTime'], 'end' => $slot['endTime']];
+                }
+            }
+        }
+        foreach ($raw->tasksForDate($data['plan']['visit_date']) as $task) {
+            $busy[] = ['planId' => $task['planId'], 'taskId' => $task['id'], 'staffId' => $task['staffId'],
+                'start' => $task['startTime'], 'end' => $task['endTime']];
+        }
+        return ['busy' => $busy, 'limits' => $limits, 'approved' => array_column($options['approvedStaff'] ?? [], 'id')];
+    }
+
+    private function dayPlans(array $data, RosterValidationSqlRepository $raw): iterable
+    {
+        $date = $data['plan']['visit_date'];
+        $snapshots = new RosterSnapshotSqlRepository($this->pdo);
+        $validator = new RosterValidationService($raw, $snapshots, new RosterPlanningConfig(), new RosterGenerationTemplateProvider());
+        foreach ([$data['plan'], ...$raw->otherPlans($date, (int) $data['plan']['id'])] as $plan) {
+            $id = (int) $plan['id'];
+            if ($plan['status'] === 'published') {
+                $snapshot = $snapshots->state($id)['current']['content'] ?? null;
+                if (!$snapshot) throw new RosterPlanException('FINAL_SNAPSHOT_MISSING', 409, 'Een definitief rooster op deze dag kan niet worden gecontroleerd.');
+                $source = $snapshot['stored'];
+                $slots = $snapshot['occupancy'];
+            } else {
+                $source = $id === (int) $data['plan']['id'] ? $data : $raw->load($id);
+                $slots = $validator->occupancy($source);
+            }
+            yield [$id, $source, $slots];
+        }
+    }
+
     /** Called under the plan and staff locks when a booking moves to another day. */
     public function validateNewDate(int $planId): void
     {
@@ -81,19 +139,7 @@ final readonly class RosterStaffTaskService
                 throw new RosterPlanException('STAFF_TASK_CONFLICT', 422, "Deze medewerker heeft al een taak van {$other['startTime']} tot {$other['endTime']}.");
             }
         }
-        $snapshots = new RosterSnapshotSqlRepository($this->pdo);
-        $validator = new RosterValidationService($raw, $snapshots, new RosterPlanningConfig(), new RosterGenerationTemplateProvider());
-        foreach ([$data['plan'], ...$raw->otherPlans($date, $task['planId'])] as $plan) {
-            $id = (int) $plan['id'];
-            if ($plan['status'] === 'published') {
-                $snapshot = $snapshots->state($id)['current']['content'] ?? null;
-                if (!$snapshot) throw new RosterPlanException('FINAL_SNAPSHOT_MISSING', 409, 'Een definitief rooster op deze dag kan niet worden gecontroleerd.');
-                $source = $snapshot['stored'];
-                $slots = $snapshot['occupancy'];
-            } else {
-                $source = $id === $task['planId'] ? $data : $raw->load($id);
-                $slots = $validator->occupancy($source);
-            }
+        foreach ($this->dayPlans($data, $raw) as [$id, $source, $slots]) {
             if (($id === $task['planId'] || in_array($id, $pairIds, true)) && RosterStaffTasks::unavailable($task, $source['selectedStaff'] ?? [])) {
                 throw new RosterPlanException('STAFF_TASK_UNAVAILABLE', 422, 'De taak valt buiten de beschikbaarheid van de medewerker.');
             }
