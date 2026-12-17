@@ -66,7 +66,8 @@ final class RosterXlsxWriter
                 $paired = $pairs[$plan['id']] ?? null;
                 $groups = $this->normalizeGroups($plan);
                 $sessions = $this->normalizeSessions($plan);
-                $staff = $this->buildStaffColumns($plan, $sessions);
+                $tasks = $this->staffTasks($plan);
+                $staff = $this->buildStaffColumns($plan, $sessions, $tasks);
                 $anchor = count($day['rows']) + 1;
                 $this->weekHeading($day, ($paired === null ? '' : 'School ' . (array_search($plan['id'], array_column($paired, 'id'), true) + 1) . ' · ') . $plan['school']['name'] . ' · rooster #' . $plan['id'] . ' · ' . ($plan['status'] === 'published' ? 'Definitief' : 'Concept'), self::STYLE_SECTION);
                 $program = \GeoFort\Booking\BookingProgramVariant::label(\GeoFort\Booking\BookingProgramVariant::key(
@@ -80,7 +81,7 @@ final class RosterXlsxWriter
                 $overview['hyperlinks'][] = ['ref' => 'B' . count($overview['rows']), 'location' => "'" . $dayLabel . "'!A" . $anchor];
                 $meta = $this->buildMetaRows($plan, count($groups));
                 $meta['guides'] = $assigned ?: ['Nog niet ingedeeld'];
-                $piece = $this->buildSheet($dayLabel, $meta, $this->buildBlocks($plan, $sessions), $groups, $staff, $sessions, true, $paired === null);
+                $piece = $this->buildSheet($dayLabel, $meta, $this->buildBlocks($plan, $sessions), $groups, $staff, $sessions, true, $paired === null, $tasks);
                 if ($sessions === []) $this->weekHeading($day, 'De lesindeling is nog niet ingevuld.');
                 $offset = count($day['rows']);
                 foreach ($piece['widths'] as $i => $width) $day['widths'][$i] = max($day['widths'][$i] ?? 0, $width);
@@ -159,6 +160,7 @@ final class RosterXlsxWriter
     private const STYLE_RISK = 18;
     private const STYLE_EXPEDITION = 19;
     private const STYLE_BIOS = 20;
+    private const STYLE_TASK = 21;
 
     /** @param array<string,mixed> $plan */
     public function write(string $path, array $plan): void
@@ -170,12 +172,13 @@ final class RosterXlsxWriter
         $groups = $this->normalizeGroups($plan);
         $sessions = $this->normalizeSessions($plan);
         $blocks = $this->buildBlocks($plan, $sessions);
-        $staff = $this->buildStaffColumns($plan, $sessions);
+        $tasks = $this->staffTasks($plan);
+        $staff = $this->buildStaffColumns($plan, $sessions, $tasks);
         $meta = $this->buildMetaRows($plan, count($groups));
         $sheets = [
-            $this->buildSheet('Printrooster', $meta, $blocks, $groups, $staff, $sessions, true, true),
+            $this->buildSheet('Printrooster', $meta, $blocks, $groups, $staff, $sessions, true, true, $tasks),
             $this->buildSheet('Dagrooster', $meta, $blocks, $groups, $staff, $sessions, true, false),
-            $this->buildSheet('Docentrooster', $meta, $blocks, $groups, $staff, $sessions, false, true),
+            $this->buildSheet('Docentrooster', $meta, $blocks, $groups, $staff, $sessions, false, true, $tasks),
         ];
         $this->writeSheets($path, $sheets);
     }
@@ -198,11 +201,12 @@ final class RosterXlsxWriter
             $ownSessions = $this->normalizeSessions($plan);
             foreach ($ownSessions as &$session) $session['compactGroups'] = true;
             unset($session);
-            $ownStaff = $this->buildStaffColumns($plan, $ownSessions);
+            $tasks = $this->staffTasks($plan);
+            $ownStaff = $this->buildStaffColumns($plan, $ownSessions, $tasks);
             $ownBlocks = $this->buildBlocks($plan, $ownSessions);
             $meta = $this->buildMetaRows($plan, count($plan['groups']));
             $meta['school'][0][0] = $label;
-            if (!$teachersOnly) $sheets[] = $this->buildSheet($label, $meta, $ownBlocks, $this->normalizeGroups($plan), $ownStaff, $ownSessions, true, true);
+            if (!$teachersOnly) $sheets[] = $this->buildSheet($label, $meta, $ownBlocks, $this->normalizeGroups($plan), $ownStaff, $ownSessions, true, true, $tasks);
             $piece = $this->buildSheet($label, $meta, $ownBlocks, $this->normalizeGroups($plan), $ownStaff, $ownSessions, true, false);
             foreach ($piece['rows'] as &$row) foreach ($row['cells'] as &$cell) {
                 if ($cell['value'] === 'Lesrooster') $cell['value'] .= ' · ' . $label;
@@ -234,6 +238,10 @@ final class RosterXlsxWriter
                 $points[] = $session['start']; $points[] = $session['end'];
                 $sessions[] = $session;
             }
+            foreach ($tasks as $task) {
+                $points[] = $task['start']; $points[] = $task['end'];
+                $sessions[] = $task + ['schoolLabel' => $label];
+            }
             unset($participants['open']);
             foreach ($ownBlocks as $block) if ($block['kind'] === 'activity') {
                 $points[] = $block['start']; $points[] = $block['end'];
@@ -241,17 +249,7 @@ final class RosterXlsxWriter
                     'module' => $block['label'], 'schoolLabel' => $label, 'staff' => $participants];
             }
         }
-        // All real boundaries, including each school's breaks, are split independently.
-        $points = array_values(array_unique($points)); sort($points);
-        $blocks = []; $sliced = [];
-        for ($i = 0; $i < count($points) - 1; $i++) {
-            $start = $points[$i]; $end = $points[$i + 1]; $hasLesson = false;
-            foreach ($sessions as $session) if ($session['start'] < $end && $session['end'] > $start) {
-                $sliced[] = [...$session, 'start' => $start, 'end' => $end];
-                if (!($session['neutral'] ?? false)) $hasLesson = true;
-            }
-            $blocks[] = ['start' => $start, 'end' => $end, 'kind' => 'joint', 'neutralTime' => !$hasLesson, 'label' => ''];
-        }
+        [$blocks, $sliced] = $this->sliceStaffTimeline($points, $sessions);
         uasort($staff, static fn(array $a, array $b): int =>
             ((str_starts_with($a['key'], 'school:') || $a['key'] === 'open') <=> (str_starts_with($b['key'], 'school:') || $b['key'] === 'open'))
             ?: strnatcasecmp($a['name'], $b['name']));
@@ -484,13 +482,72 @@ final class RosterXlsxWriter
         return $staff;
     }
 
-    /** @param array<string,mixed> $plan @param list<array<string,mixed>> $sessions @return list<array{key:string,name:string,role:string}> */
-    private function buildStaffColumns(array $plan, array $sessions): array
+    /** Task data belongs to the exported plan, including its frozen staff names when published. */
+    private function staffTasks(array $plan): array
     {
-        // Only effective lesson or cook assignments create a teacher column.
+        $catalog = array_column($plan['planning']['staffCatalog'] ?? [], 'name', 'id');
+        $tasks = [];
+        foreach ($plan['planning']['staffTasks'] ?? [] as $task) {
+            $id = (int) $task['staffId'];
+            $member = ['id' => $id, 'name' => $catalog[$id] ?? 'Medewerker #' . $id];
+            $tasks[] = [
+                'task' => true, 'sourceIdentity' => 'task:' . $plan['id'] . ':' . $task['id'],
+                'start' => $task['startTime'], 'end' => $task['endTime'], 'label' => $task['label'],
+                'staff' => $this->staffMembers([$member]),
+            ];
+        }
+        return $tasks;
+    }
+
+    /** Split the teacher grid only. The group timetable keeps its original rounds. */
+    private function staffTimelineWithTasks(array $blocks, array $sessions, array $tasks): array
+    {
+        $participants = [];
+        foreach ($sessions as $session) {
+            foreach ($session['groupStaff'] as $members) $participants += $members;
+            $participants += $session['cook'];
+        }
+        unset($participants['open']);
+        $points = [];
+        foreach ($blocks as $block) {
+            $points[] = $block['start']; $points[] = $block['end'];
+            if ($block['kind'] === 'activity') {
+                $sessions[] = ['start' => $block['start'], 'end' => $block['end'], 'neutral' => true,
+                    'module' => $block['label'], 'schoolLabel' => '', 'staff' => $participants];
+            }
+        }
+        foreach ($tasks as $task) {
+            $points[] = $task['start']; $points[] = $task['end'];
+        }
+        return $this->sliceStaffTimeline($points, [...$sessions, ...$tasks]);
+    }
+
+    private function sliceStaffTimeline(array $points, array $sessions): array
+    {
+        // All real boundaries, including each school's breaks, are split independently.
+        $points = array_values(array_unique($points)); sort($points);
+        $blocks = []; $sliced = [];
+        for ($i = 0; $i < count($points) - 1; $i++) {
+            $start = $points[$i]; $end = $points[$i + 1]; $hasLesson = false;
+            foreach ($sessions as $session) if ($session['start'] < $end && $session['end'] > $start) {
+                $sliced[] = [...$session, 'start' => $start, 'end' => $end];
+                if (!($session['neutral'] ?? false)) $hasLesson = true;
+            }
+            $blocks[] = ['start' => $start, 'end' => $end, 'kind' => 'joint', 'neutralTime' => !$hasLesson, 'label' => ''];
+        }
+        return [$blocks, $sliced];
+    }
+
+    private function buildStaffColumns(array $plan, array $sessions, array $tasks): array
+    {
+        // A task can be the only assignment of an employee outside the day selection.
         $staff = $this->selectedStaff($plan);
         foreach ($sessions as $session) $staff += $this->sessionStaff($session) + $session['cook'];
-        $staff = array_values(array_filter($staff, function (array $person) use ($sessions): bool {
+        $taskStaff = [];
+        foreach ($tasks as $task) $taskStaff += $task['staff'];
+        $staff += $taskStaff;
+        $staff = array_values(array_filter($staff, function (array $person) use ($sessions, $taskStaff): bool {
+            if (isset($taskStaff[$person['key']])) return true;
             foreach ($sessions as $session) {
                 $value = $this->sessionCellForStaff($person['key'], $session['start'], $session['end'], [$session])['value'];
                 if ($value !== '' && $value !== 'Vrij') return true;
@@ -505,7 +562,7 @@ final class RosterXlsxWriter
     }
 
     /** @param array<string,array> $meta @param list<array<string,mixed>> $blocks @param list<array{id:int,label:string}> $groups @param list<array<string,string>> $staff @param list<array<string,mixed>> $sessions @return array<string,mixed> */
-    private function buildSheet(string $name, array $meta, array $blocks, array $groups, array $staff, array $sessions, bool $day, bool $teachers): array
+    private function buildSheet(string $name, array $meta, array $blocks, array $groups, array $staff, array $sessions, bool $day, bool $teachers, array $tasks = []): array
     {
         $width = max(12, $day ? count($groups) + 2 : 0, $teachers ? count($staff) + 2 : 0);
         $sheet = [
@@ -558,6 +615,7 @@ final class RosterXlsxWriter
                 }
                 $sheet['rows'][] = ['cells' => [], 'height' => 8.0];
             }
+            if ($tasks !== []) [$blocks, $sessions] = $this->staffTimelineWithTasks($blocks, $sessions, $tasks);
             $titleRow = $this->appendSchedule($sheet, 'Docentenrooster', $blocks, $staff, $sessions, 'staff');
             if (!$day) $sheet['repeatRows'] = [$titleRow, $titleRow + 1];
         }
@@ -679,6 +737,12 @@ final class RosterXlsxWriter
         $style = self::STYLE_DEFAULT;
         foreach ($sessions as $session) {
             if ($session['start'] !== $start || $session['end'] !== $end) continue;
+            if ($session['task'] ?? false) {
+                if (!isset($session['staff'][$key])) continue;
+                $title = 'Taak · ' . $session['label'];
+                $text = isset($session['schoolLabel']) ? $title . "\n[" . $session['schoolLabel'] . ']' : $title;
+                return [...$this->cell($text, self::STYLE_TASK), 'boldLines' => [$title], 'identity' => $session['sourceIdentity']];
+            }
             if ($session['neutral'] ?? false) {
                 if (isset($session['staff'][$key])) $neutral[$session['module']][$session['schoolLabel']] = true;
                 continue;
@@ -720,7 +784,10 @@ final class RosterXlsxWriter
             }
         }
         if ($chunks === [] && $neutral !== []) {
-            foreach ($neutral as $label => $schools) $chunks[] = $label . "\n" . implode(' · ', array_map(static fn (string $school): string => '[' . $school . ']', array_keys($schools)));
+            foreach ($neutral as $label => $schools) {
+                $chunks[] = isset($schools['']) ? (string) $label
+                    : $label . "\n" . implode(' · ', array_map(static fn (string $school): string => '[' . $school . ']', array_keys($schools)));
+            }
             $style = self::STYLE_NEUTRAL;
         }
         if ($chunks === [] && !in_array($key, ['school', 'open'], true) && !str_starts_with($key, 'school:')) return $this->cell('Vrij', self::STYLE_FREE);
@@ -828,7 +895,7 @@ final class RosterXlsxWriter
         unset($sheet);
         // The established export module palette and its black text are preserved.
         $fills = ['FFFFFF', 'F1F3F5', 'F7E6D5', 'FFFFFF', 'F1F3F5', '737373', 'FFFFFF',
-            'CFE2F3', 'D9EAD3', 'F4CCCC', 'FCE5CD', 'EADCF8', 'D9EAF7', 'F7E6D5', 'D9B5DB', 'C7C3EE', 'EEF0F2', 'F6E3A4', 'CDEBE7', 'E9C8B5', 'BCC8E8'];
+            'CFE2F3', 'D9EAD3', 'F4CCCC', 'FCE5CD', 'EADCF8', 'D9EAF7', 'F7E6D5', 'D9B5DB', 'C7C3EE', 'EEF0F2', 'F6E3A4', 'CDEBE7', 'E9C8B5', 'BCC8E8', 'BDE9DC'];
         $xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             . '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
             . '<fonts count="2"><font><sz val="10"/><color rgb="FF000000"/><name val="Calibri"/></font>'
